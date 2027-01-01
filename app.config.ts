@@ -3,14 +3,14 @@ import type { ExpoConfig } from 'expo/config'
 const config: ExpoConfig = {
   name: 'ClipVault',
   slug: 'clipvault-mobile',
-  version: '0.1.1',
+  version: '0.2.0',
   scheme: 'clipvault',
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
   android: {
     package: 'com.yinaoxiong.clipvault',
-    versionCode: 2,
+    versionCode: 3,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundImage: './assets/adaptive-background.png',
