@@ -206,8 +206,54 @@ describe('TransfersSessionController (self-contained unit tests)', () => {
     expect(bridge.cancelTransfer).toHaveBeenCalledWith('op-fixed-1')
     expect(ctrl.getState().activeOp).toBeNull()
     expect(ctrl.getState().pendingQueueCount).toBe(0)
-
     resolveUpload({})
     await uploadPromise
+
+    // Even if native bridge later resolves with a late item after cancellation,
+    // controller MUST discard it and MUST NOT append or toast success (GPT B05).
+    const toasts: string[] = []
+    let resolveLate!: (v: NativeTransferUploadResult) => void
+    const ctrl2 = new TransfersSessionController({
+      bridge: makeMockBridge({
+        uploadTransferUri: vi.fn(
+          () =>
+            new Promise<NativeTransferUploadResult>((resolve) => {
+              resolveLate = resolve
+            }),
+        ),
+      }),
+      onStateChange: () => undefined,
+      onToast: (m) => toasts.push(m),
+      createOpId: () => 'op-cancel-late',
+    })
+    const p2 = ctrl2.enqueueUploadUris(['content://late'])
+    await ctrl2.cancelActive()
+    resolveLate({ item: makeItem('33333333333333333333333333333333', 'late.bin', 9999) })
+    await p2
+    expect(ctrl2.getState().items).toEqual([])
+    expect(toasts).toEqual(['已取消传输'])
+  })
+
+  it('invalidates stale list and reloads when vault salt rotation is notified (GPT B06)', async () => {
+    const oldItem = makeItem('44444444444444444444444444444444', 'old-salt.pdf', 1000)
+    const newItem = makeItem('55555555555555555555555555555555', 'new-salt.pdf', 2000)
+    let call = 0
+    const bridge = makeMockBridge({
+      listTransfers: vi.fn(async () => {
+        call += 1
+        return call === 1 ? [oldItem] : [newItem]
+      }),
+    })
+    const ctrl = new TransfersSessionController({
+      bridge,
+      onStateChange: () => undefined,
+    })
+    await ctrl.refresh(false)
+    expect(ctrl.getState().items.map((i) => i.id)).toEqual([oldItem.id])
+
+    ctrl.handleVaultSaltChanged()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(ctrl.getState().items.map((i) => i.id)).toEqual([newItem.id])
   })
 })

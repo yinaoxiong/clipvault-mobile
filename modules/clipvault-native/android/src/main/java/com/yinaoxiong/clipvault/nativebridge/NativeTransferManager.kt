@@ -18,7 +18,6 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 data class TransferItemMeta(
   val id: String,
@@ -84,11 +83,12 @@ data class TransferDownloadResult(
  * Android native streaming file transfer manager matching desktop TransferManager:
  * - Independent <prefix>/transfers/{items,data} namespace
  * - Reuses vault.json + HKDF-SHA256 domain-isolated keys
- * - On salt rotation: updates cached vault key & calls storage.markSaltChanged() ONLY
- *   (NEVER consumes the flag so MobileSyncEngine resets its SQLite cursors safely)
+ * - On salt rotation: updates cached vault key, invokes optional onVaultSaltRotated callback,
+ *   and calls storage.markSaltChanged() ONLY (NEVER consumes flag so MobileSyncEngine resets SQLite)
  * - Atomic upload (data -> meta; rollback data on any error) & delete (meta -> data)
- * - Never auto-expires completed transfers; sweeps only >24h orphan .bin.enc with valid lastModified
- *   using SimpleDateFormat (minSdkVersion 24 compatible, zero java.time.* usage).
+ * - Never auto-expires completed transfers; sweeps only >24h orphan .bin.enc AFTER direct
+ *   meta GET confirms HTTP 404 (null) and with valid lastModified parsed via SimpleDateFormat
+ *   (minSdkVersion 24 compatible, zero java.time.* usage).
  */
 class NativeTransferManager(
   private val storage: SyncStateStorage,
@@ -98,6 +98,7 @@ class NativeTransferManager(
   private val clock: () -> Long = { System.currentTimeMillis() },
   private val orphanGraceMs: Long = ORPHAN_GRACE_MS,
   private val orphanSweepIntervalMs: Long = ORPHAN_SWEEP_INTERVAL_MS,
+  private val onVaultSaltRotated: (() -> Unit)? = null,
 ) {
   companion object {
     const val ORPHAN_GRACE_MS = 24L * 60L * 60L * 1000L
@@ -105,6 +106,7 @@ class NativeTransferManager(
     private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
 
     private val activeOps = ConcurrentHashMap<String, ActiveTransferOp>()
+    private val lastSweepByScope = ConcurrentHashMap<String, Long>()
 
     fun cancel(opId: String? = null) {
       if (!opId.isNullOrBlank()) {
@@ -112,6 +114,12 @@ class NativeTransferManager(
       } else {
         for (op in activeOps.values) op.cancel()
       }
+    }
+
+    fun isCancelled(opId: String): Boolean = activeOps[opId]?.cancelled?.get() == true
+
+    fun clearSweepCacheForTest() {
+      lastSweepByScope.clear()
     }
 
     /**
@@ -148,13 +156,43 @@ class NativeTransferManager(
     @Volatile
     var call: Call? = null
 
+    fun attachCall(c: Call) {
+      call = c
+      if (cancelled.get()) {
+        c.cancel()
+      }
+    }
+
     fun cancel() {
       cancelled.set(true)
       call?.cancel()
     }
   }
 
-  private val lastSweepAt = AtomicLong(0L)
+  private data class ResolvedVaultKey(
+    val key: ByteArray,
+    val saltChanged: Boolean,
+  )
+
+  private inline fun <T> withRegisteredOp(opId: String, block: (ActiveTransferOp) -> T): T {
+    val existing = activeOps[opId]
+    if (existing != null) {
+      return block(existing)
+    }
+    val created = ActiveTransferOp()
+    val raced = activeOps.putIfAbsent(opId, created)
+    val handle = raced ?: created
+    val owned = raced == null
+    try {
+      return block(handle)
+    } finally {
+      if (owned) activeOps.remove(opId, created)
+    }
+  }
+
+  private fun checkCancelled(op: ActiveTransferOp, label: String = "已取消传输") {
+    if (op.cancelled.get()) throw IOException(label)
+  }
 
   private fun requireConfig(): StoredSyncConfig {
     return storage.getSyncConfig()
@@ -175,7 +213,7 @@ class NativeTransferManager(
     cfg: StoredSyncConfig,
     webdav: WebDavClient,
     allowCreateIfEmpty: Boolean,
-  ): ByteArray? {
+  ): ResolvedVaultKey? {
     val scopeId = cfg.keyScopeId()
     val vaultPath = ClipVaultCrypto.joinRemotePath(cfg.prefix, "vault.json")
     val vaultBytes = webdav.get(vaultPath)
@@ -189,7 +227,7 @@ class NativeTransferManager(
         cached.saltBase64 == remoteMeta.saltBase64 &&
         cached.verifierBase64 == remoteMeta.verifierBase64
       ) {
-        return cached.key
+        return ResolvedVaultKey(key = cached.key, saltChanged = false)
       }
       val opened = ClipVaultCrypto.openVault(cfg.passphrase, vaultJson)
       val saltChanged = cached != null &&
@@ -204,15 +242,16 @@ class NativeTransferManager(
         ),
       )
       if (saltChanged) {
-        // Mark for MobileSyncEngine without consuming the flag!
+        // Mark for MobileSyncEngine without consuming the flag, and notify transfer UI to reload.
         storage.markSaltChanged()
+        onVaultSaltRotated?.invoke()
       }
-      return opened.key
+      return ResolvedVaultKey(key = opened.key, saltChanged = saltChanged)
     }
 
     if (!allowCreateIfEmpty) return null
 
-    // Only initialize vault.json on a genuinely empty remote prefix.
+    // Only initialize vault.json on a genuinely empty remote prefix (check all 4 directories).
     for (dir in listOf("manifests/", "snapshots/", "events/", "transfers/")) {
       if (webdav.list(ClipVaultCrypto.joinRemotePath(cfg.prefix, dir)).isNotEmpty()) {
         throw IOException("云端目录已有数据但缺少 vault.json，请先在电脑端检查同步目录")
@@ -236,54 +275,71 @@ class NativeTransferManager(
         "verifier" to CanonicalJson.str(verifierB64),
       ),
     )
-    val wrote = webdav.putIfAbsent(vaultPath, headerJson.toByteArray(Charsets.UTF_8))
-    if (wrote) {
-      storage.saveCachedVaultKey(CachedVaultKey(scopeId, saltB64, verifierB64, key))
-      return key
+    val created = webdav.putIfAbsent(vaultPath, headerJson.toByteArray(Charsets.UTF_8))
+    if (created) {
+      storage.saveCachedVaultKey(
+        CachedVaultKey(scopeId = scopeId, saltBase64 = saltB64, verifierBase64 = verifierB64, key = key),
+      )
+      return ResolvedVaultKey(key = key, saltChanged = false)
     }
     val racedBytes = webdav.get(vaultPath)
-      ?: throw IOException("无法初始化云端 vault.json")
+      ?: throw IOException("初始化云端 vault.json 失败，请稍后重试")
     val opened = ClipVaultCrypto.openVault(cfg.passphrase, racedBytes.toString(Charsets.UTF_8))
-    storage.saveCachedVaultKey(CachedVaultKey(scopeId, opened.saltBase64, opened.verifierBase64, opened.key))
-    return opened.key
+    storage.saveCachedVaultKey(
+      CachedVaultKey(
+        scopeId = scopeId,
+        saltBase64 = opened.saltBase64,
+        verifierBase64 = opened.verifierBase64,
+        key = opened.key,
+      ),
+    )
+    return ResolvedVaultKey(key = opened.key, saltChanged = false)
   }
 
-  private fun parseMetaJson(jsonText: String, expectedId: String): TransferItemMeta {
-    val obj = CanonicalJson.parseObject(jsonText)
-    val version = obj.long("version")?.toInt() ?: throw IllegalArgumentException("Missing transfer version")
-    require(version == 1) { "Unsupported transfer metadata version: $version" }
-    val layout = obj.str("layout")?.trim()?.ifEmpty { null }
-      ?: throw IllegalArgumentException("Missing transfer layout")
-    val id = obj.str("id") ?: throw IllegalArgumentException("Missing transfer id")
-    require(id == expectedId && TransferCrypto.isValidTransferId(id)) {
-      "Transfer metadata id mismatch: $id != $expectedId"
-    }
-    val rawName = obj.str("name")?.trim()?.ifEmpty { null }
-      ?: throw IllegalArgumentException("Missing transfer file name")
-    require(rawName.toByteArray(Charsets.UTF_8).size <= 255) { "Transfer file name too long" }
-    val size = obj.long("size") ?: throw IllegalArgumentException("Missing transfer size")
-    require(size >= 0L) { "Negative transfer size" }
+  private fun parseMetaJson(jsonUtf8: String, expectedId: String): TransferItemMeta {
+    val obj = CanonicalJson.parseObject(jsonUtf8)
+    val version = obj.long("version")?.toInt() ?: -1
+    val layout = obj.str("layout")?.trim() ?: ""
+    val id = obj.str("id") ?: ""
+    val rawName = obj.str("name") ?: ""
+    val size = obj.long("size") ?: -1L
     val mime = obj.str("mime") ?: "application/octet-stream"
-    val sha256 = obj.str("sha256") ?: throw IllegalArgumentException("Missing transfer sha256")
-    require(SHA256_REGEX.matches(sha256)) { "Invalid transfer sha256" }
-    val chunkSize = (obj.long("chunkSize") ?: TransferCrypto.DEFAULT_CHUNK_SIZE.toLong()).toInt()
+    val sha256 = obj.str("sha256") ?: ""
+    val chunkSize = obj.long("chunkSize")?.toInt() ?: TransferCrypto.DEFAULT_CHUNK_SIZE
+    val createdAt = obj.long("createdAt") ?: -1L
+    val senderDeviceId = obj.str("senderDeviceId")?.trim() ?: ""
+    val senderLabel = obj.str("senderLabel")?.ifBlank { senderDeviceId } ?: senderDeviceId
+
+    if (
+      version != 1 ||
+      layout.isEmpty() ||
+      id != expectedId ||
+      !TransferCrypto.isValidTransferId(id) ||
+      rawName.isBlank() ||
+      rawName.toByteArray(Charsets.UTF_8).size > 255 ||
+      size < 0L ||
+      mime.length > 128 ||
+      !SHA256_REGEX.matches(sha256) ||
+      createdAt < 0L ||
+      senderDeviceId.isEmpty() ||
+      senderDeviceId.length > 128 ||
+      senderLabel.length > 128
+    ) {
+      throw IllegalArgumentException("Invalid encrypted transfer metadata")
+    }
     if (layout == "single") {
       TransferCrypto.assertChunkSize(chunkSize)
-    } else {
-      require(chunkSize > 0) { "Invalid transfer chunkSize" }
+    } else if (chunkSize <= 0) {
+      throw IllegalArgumentException("Invalid transfer chunkSize")
     }
-    val createdAt = obj.long("createdAt") ?: throw IllegalArgumentException("Missing transfer createdAt")
-    require(createdAt >= 0L) { "Negative createdAt" }
-    val senderDeviceId = obj.str("senderDeviceId")?.trim()?.ifEmpty { null }
-      ?: throw IllegalArgumentException("Missing senderDeviceId")
-    val senderLabel = obj.str("senderLabel")?.ifEmpty { null } ?: senderDeviceId
+
     return TransferItemMeta(
       id = id,
-      version = version,
+      version = 1,
       layout = layout,
       name = TransferCrypto.sanitizeFileName(rawName),
       size = size,
-      mime = mime,
+      mime = mime.ifBlank { "application/octet-stream" },
       sha256 = sha256,
       chunkSize = chunkSize,
       createdAt = createdAt,
@@ -296,8 +352,8 @@ class NativeTransferManager(
   fun listTransfers(forceSweep: Boolean = false): List<TransferItemMeta> {
     val cfg = requireConfig()
     val webdav = clientFactory(cfg)
-    val vaultKey = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false) ?: return emptyList()
-    val metaKey = TransferCrypto.deriveTransferMetaKey(vaultKey)
+    val resolvedVault = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false) ?: return emptyList()
+    val metaKey = TransferCrypto.deriveTransferMetaKey(resolvedVault.key)
     val itemsPrefix = ClipVaultCrypto.joinRemotePath(cfg.prefix, "transfers/items/")
     val objects = webdav.list(itemsPrefix)
 
@@ -324,15 +380,14 @@ class NativeTransferManager(
     items.sortWith(compareByDescending<TransferItemMeta> { it.createdAt }.thenBy { it.id })
 
     val nowMs = clock()
-    val prevSweep = lastSweepAt.get()
+    val scopeId = cfg.keyScopeId()
+    val prevSweep = lastSweepByScope[scopeId] ?: 0L
     if (forceSweep || nowMs - prevSweep >= orphanSweepIntervalMs) {
-      if (forceSweep || lastSweepAt.compareAndSet(prevSweep, nowMs)) {
-        if (forceSweep) lastSweepAt.set(nowMs)
-        try {
-          sweepOrphanDataObjects(cfg.prefix, webdav, knownIds, nowMs)
-        } catch (_: Exception) {
-          // Best-effort sweep only.
-        }
+      lastSweepByScope[scopeId] = nowMs
+      try {
+        sweepOrphanDataObjects(cfg.prefix, webdav, knownIds, nowMs)
+      } catch (_: Exception) {
+        // Best-effort sweep only.
       }
     }
     return items
@@ -356,10 +411,15 @@ class NativeTransferManager(
       val modMs = parseHttpDateMs(obj.lastModified) ?: continue
       if (nowMs - modMs <= orphanGraceMs) continue
       try {
+        // Direct meta confirmation before deleting data: only delete on explicit HTTP 404 (null).
+        // If WebDAV PROPFIND skipped the entry due to a partial 207 propstat error (503/etc.),
+        // direct GET either returns bytes (exists) or throws (transient error) -> NEVER delete.
+        val existingMeta = webdav.get(metaPath(prefix, id))
+        if (existingMeta != null) continue
         webdav.delete(obj.key)
         swept++
       } catch (_: Exception) {
-        // Best-effort delete.
+        // Any non-404 error (5xx, 401/403, timeout, network) skips deletion safely.
       }
     }
     return swept
@@ -369,8 +429,8 @@ class NativeTransferManager(
     TransferCrypto.assertTransferId(id)
     val cfg = requireConfig()
     val webdav = clientFactory(cfg)
-    val vaultKey = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false) ?: return null
-    val metaKey = TransferCrypto.deriveTransferMetaKey(vaultKey)
+    val resolvedVault = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false) ?: return null
+    val metaKey = TransferCrypto.deriveTransferMetaKey(resolvedVault.key)
     val path = metaPath(cfg.prefix, id)
     val raw = webdav.get(path) ?: return null
     if (raw.size > TransferCrypto.META_MAX_BYTES) {
@@ -391,7 +451,7 @@ class NativeTransferManager(
     transferId: String = TransferCrypto.randomTransferId(),
     fileSalt: ByteArray = TransferCrypto.randomSalt16(),
     chunkSize: Int = TransferCrypto.DEFAULT_CHUNK_SIZE,
-    onProgress: ((transferred: Long, total: Long) -> Unit)? = null,
+    onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): TransferItemMeta {
     require(plaintextSize >= 0L) { "文件大小无效" }
     val safeName = TransferCrypto.sanitizeFileName(displayName)
@@ -400,83 +460,93 @@ class NativeTransferManager(
       throw TransferSoftLimitException(safeName, plaintextSize, softLimit)
     }
 
-    val cfg = requireConfig()
-    val webdav = clientFactory(cfg)
-    val vaultKey = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = true)
-      ?: throw IOException("无法解析云端加密密钥")
-    val metaKey = TransferCrypto.deriveTransferMetaKey(vaultKey)
-
     TransferCrypto.assertTransferId(transferId)
     TransferCrypto.assertChunkSize(chunkSize)
-    val dataKey = dataPath(cfg.prefix, transferId)
-    val metaKeyPath = metaPath(cfg.prefix, transferId)
-    val expectedEncrypted = TransferCrypto.encryptedStreamLength(plaintextSize, chunkSize)
 
-    val op = ActiveTransferOp()
-    activeOps[opId] = op
-    try {
-      val verifiedDirs = HashSet<String>()
-      webdav.ensureDir(ClipVaultCrypto.joinRemotePath(cfg.prefix, "transfers/data"), verifiedDirs)
-      webdav.ensureDir(ClipVaultCrypto.joinRemotePath(cfg.prefix, "transfers/items"), verifiedDirs)
+    return withRegisteredOp(opId) { op ->
+      checkCancelled(op, "已取消上传")
+      val cfg = requireConfig()
+      val webdav = clientFactory(cfg)
+      val dataKey = dataPath(cfg.prefix, transferId)
+      val metaKeyPath = metaPath(cfg.prefix, transferId)
+      val expectedEncrypted = TransferCrypto.encryptedStreamLength(plaintextSize, chunkSize)
 
-      var encResult: Cvf1EncryptResult? = null
-      webdav.putStream(
-        key = dataKey,
-        contentLength = expectedEncrypted,
-        callHolder = { op.call = it },
-      ) { outStream ->
-        sourceOpener().use { inStream ->
-          encResult = TransferCrypto.encryptStreamTo(
-            vaultKey = vaultKey,
-            transferId = transferId,
-            remoteDataPath = dataKey,
-            plaintextSize = plaintextSize,
-            source = inStream,
-            output = outStream,
-            chunkSize = chunkSize,
-            fileSalt = fileSalt,
-            isCancelled = { op.cancelled.get() },
-            onProgress = { done -> onProgress?.invoke(done, plaintextSize) },
-          )
+      var dataPutStarted = false
+      var metaPublished = false
+      try {
+        val resolvedVault = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = true)
+          ?: throw IOException("无法解析云端加密密钥")
+        checkCancelled(op, "已取消上传")
+        val metaKey = TransferCrypto.deriveTransferMetaKey(resolvedVault.key)
+
+        val verifiedDirs = HashSet<String>()
+        webdav.ensureDir(ClipVaultCrypto.joinRemotePath(cfg.prefix, "transfers/data"), verifiedDirs)
+        checkCancelled(op, "已取消上传")
+        webdav.ensureDir(ClipVaultCrypto.joinRemotePath(cfg.prefix, "transfers/items"), verifiedDirs)
+        checkCancelled(op, "已取消上传")
+
+        onProgress?.invoke(safeName, 0L, plaintextSize)
+        dataPutStarted = true
+        var encResult: Cvf1EncryptResult? = null
+        webdav.putStream(
+          key = dataKey,
+          contentLength = expectedEncrypted,
+          callHolder = { op.attachCall(it) },
+        ) { outStream ->
+          sourceOpener().use { inStream ->
+            encResult = TransferCrypto.encryptStreamTo(
+              vaultKey = resolvedVault.key,
+              transferId = transferId,
+              remoteDataPath = dataKey,
+              plaintextSize = plaintextSize,
+              source = inStream,
+              output = outStream,
+              chunkSize = chunkSize,
+              fileSalt = fileSalt,
+              isCancelled = { op.cancelled.get() },
+              onProgress = { done -> onProgress?.invoke(safeName, done, plaintextSize) },
+            )
+          }
         }
-      }
-      val finalEnc = encResult ?: throw IOException("流式加密未完成")
-      if (op.cancelled.get()) throw IOException("已取消上传")
+        val finalEnc = encResult ?: throw IOException("流式加密未完成")
+        checkCancelled(op, "已取消上传")
 
-      val meta = TransferItemMeta(
-        id = transferId,
-        version = 1,
-        layout = "single",
-        name = safeName,
-        size = finalEnc.plaintextBytes,
-        mime = mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-          ?: TransferCrypto.guessMimeType(safeName),
-        sha256 = finalEnc.sha256,
-        chunkSize = finalEnc.chunkSize,
-        createdAt = clock(),
-        senderDeviceId = storage.getDeviceId(),
-        senderLabel = senderLabel,
-      )
-      val metaPlain = CanonicalJson.encodeUtf8(meta.toJsonObj())
-      if (metaPlain.size > TransferCrypto.META_MAX_BYTES) {
-        throw IOException("文件元数据过大")
+        val meta = TransferItemMeta(
+          id = transferId,
+          version = 1,
+          layout = "single",
+          name = safeName,
+          size = finalEnc.plaintextBytes,
+          mime = mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: TransferCrypto.guessMimeType(safeName),
+          sha256 = finalEnc.sha256,
+          chunkSize = finalEnc.chunkSize,
+          createdAt = clock(),
+          senderDeviceId = storage.getDeviceId(),
+          senderLabel = senderLabel,
+        )
+        val metaPlain = CanonicalJson.encodeUtf8(meta.toJsonObj())
+        if (metaPlain.size > TransferCrypto.META_MAX_BYTES) {
+          throw IOException("文件元数据过大")
+        }
+        val metaEnc = ClipVaultCrypto.encrypt(metaKey, metaPlain, ClipVaultCrypto.REMOTE_AAD_PREFIX + metaKeyPath)
+        checkCancelled(op, "已取消上传")
+        webdav.put(metaKeyPath, metaEnc)
+        metaPublished = true
+        meta
+      } catch (e: Exception) {
+        if (dataPutStarted && !metaPublished) {
+          try { webdav.delete(dataKey) } catch (_: Exception) {}
+        }
+        throw e
       }
-      val metaEnc = ClipVaultCrypto.encrypt(metaKey, metaPlain, ClipVaultCrypto.REMOTE_AAD_PREFIX + metaKeyPath)
-      webdav.put(metaKeyPath, metaEnc)
-      return meta
-    } catch (e: Exception) {
-      try { webdav.delete(dataKey) } catch (_: Exception) {}
-      throw e
-    } finally {
-      activeOps.remove(opId, op)
     }
   }
 
   /**
    * Uploads an Android content:// URI using constant <1 MiB RAM.
-   * If the ContentProvider cannot report an exact byte length (virtual stream),
-   * streams once into cacheDir/transfer-staging/ to determine exact Content-Length
-   * and guarantees deletion in finally.
+   * Registers opId from the start so unknown-size staging copies and metadata checks
+   * are immediately cancellable.
    */
   fun uploadContentUri(
     context: Context,
@@ -484,83 +554,89 @@ class NativeTransferManager(
     allowOversize: Boolean = false,
     opId: String = "up-" + TransferCrypto.randomTransferId().take(8),
     senderLabel: String = "Android",
-    onProgress: ((transferred: Long, total: Long) -> Unit)? = null,
+    onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): TransferItemMeta {
-    val resolver = context.applicationContext.contentResolver
-    var displayName: String? = null
-    var queriedSize: Long = -1L
-    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-      ?.use { cursor ->
-        if (cursor.moveToFirst()) {
-          val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-          if (nameIdx >= 0 && !cursor.isNull(nameIdx)) displayName = cursor.getString(nameIdx)
-          val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-          if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) queriedSize = cursor.getLong(sizeIdx)
-        }
-      }
-    if (queriedSize < 0L) {
-      try {
-        resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-          if (afd.length >= 0L) queriedSize = afd.length
-        }
-      } catch (_: Exception) {
-        // Virtual provider without known asset length; fall through to temp staging.
-      }
-    }
-    val resolvedName = TransferCrypto.sanitizeFileName(
-      displayName ?: uri.lastPathSegment ?: "shared_file",
-    )
-    val mime = resolver.getType(uri) ?: TransferCrypto.guessMimeType(resolvedName)
-
-    if (queriedSize >= 0L) {
-      return uploadStream(
-        displayName = resolvedName,
-        plaintextSize = queriedSize,
-        mime = mime,
-        sourceOpener = {
-          resolver.openInputStream(uri) ?: throw IOException("无法读取所选文件内容")
-        },
-        allowOversize = allowOversize,
-        opId = opId,
-        senderLabel = senderLabel,
-        onProgress = onProgress,
-      )
-    }
-
-    // Virtual provider with unknown length (-1): stage once to cacheDir to determine exact Content-Length.
-    val stagingDir = File(context.applicationContext.cacheDir, "transfer-staging").apply { mkdirs() }
-    val tempFile = File(stagingDir, "stage-${TransferCrypto.randomTransferId()}.tmp")
-    try {
-      val softLimit = storage.getTransferSoftLimitBytes()
-      var copied = 0L
-      resolver.openInputStream(uri)?.use { input ->
-        FileOutputStream(tempFile).use { output ->
-          val buf = ByteArray(64 * 1024)
-          while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            output.write(buf, 0, n)
-            copied += n.toLong()
-            if (softLimit > 0L && copied > softLimit && !allowOversize) {
-              throw TransferSoftLimitException(resolvedName, copied, softLimit)
-            }
+    return withRegisteredOp(opId) { op ->
+      checkCancelled(op, "已取消上传")
+      val resolver = context.applicationContext.contentResolver
+      var displayName: String? = null
+      var queriedSize: Long = -1L
+      resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+        ?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIdx >= 0 && !cursor.isNull(nameIdx)) displayName = cursor.getString(nameIdx)
+            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) queriedSize = cursor.getLong(sizeIdx)
           }
-          output.flush()
         }
-      } ?: throw IOException("无法读取所选文件内容")
-
-      return uploadStream(
-        displayName = resolvedName,
-        plaintextSize = tempFile.length(),
-        mime = mime,
-        sourceOpener = { FileInputStream(tempFile) },
-        allowOversize = allowOversize,
-        opId = opId,
-        senderLabel = senderLabel,
-        onProgress = onProgress,
+      if (queriedSize < 0L) {
+        try {
+          resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+            if (afd.length >= 0L) queriedSize = afd.length
+          }
+        } catch (_: Exception) {
+          // Virtual provider without known asset length; fall through to temp staging.
+        }
+      }
+      val resolvedName = TransferCrypto.sanitizeFileName(
+        displayName ?: uri.lastPathSegment ?: "shared_file",
       )
-    } finally {
-      tempFile.delete()
+      val mime = resolver.getType(uri) ?: TransferCrypto.guessMimeType(resolvedName)
+      checkCancelled(op, "已取消上传")
+
+      if (queriedSize >= 0L) {
+        return@withRegisteredOp uploadStream(
+          displayName = resolvedName,
+          plaintextSize = queriedSize,
+          mime = mime,
+          sourceOpener = {
+            resolver.openInputStream(uri) ?: throw IOException("无法读取所选文件内容")
+          },
+          allowOversize = allowOversize,
+          opId = opId,
+          senderLabel = senderLabel,
+          onProgress = onProgress,
+        )
+      }
+
+      // Virtual provider with unknown length (-1): stage once to cacheDir to determine exact Content-Length.
+      val stagingDir = File(context.applicationContext.cacheDir, "transfer-staging").apply { mkdirs() }
+      val tempFile = File(stagingDir, "stage-${TransferCrypto.randomTransferId()}.tmp")
+      try {
+        val softLimit = storage.getTransferSoftLimitBytes()
+        var copied = 0L
+        resolver.openInputStream(uri)?.use { input ->
+          FileOutputStream(tempFile).use { output ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+              checkCancelled(op, "已取消上传")
+              val n = input.read(buf)
+              if (n < 0) break
+              output.write(buf, 0, n)
+              copied += n.toLong()
+              if (softLimit > 0L && copied > softLimit && !allowOversize) {
+                throw TransferSoftLimitException(resolvedName, copied, softLimit)
+              }
+            }
+            output.flush()
+          }
+        } ?: throw IOException("无法读取所选文件内容")
+
+        checkCancelled(op, "已取消上传")
+        uploadStream(
+          displayName = resolvedName,
+          plaintextSize = tempFile.length(),
+          mime = mime,
+          sourceOpener = { FileInputStream(tempFile) },
+          allowOversize = allowOversize,
+          opId = opId,
+          senderLabel = senderLabel,
+          onProgress = onProgress,
+        )
+      } finally {
+        tempFile.delete()
+      }
     }
   }
 
@@ -568,121 +644,145 @@ class NativeTransferManager(
     itemOrId: Any,
     destFile: File,
     opId: String = "dl-" + TransferCrypto.randomTransferId().take(8),
-    onProgress: ((transferred: Long, total: Long) -> Unit)? = null,
+    onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): TransferItemMeta {
-    val item = when (itemOrId) {
-      is TransferItemMeta -> itemOrId
-      is String -> getTransferMeta(itemOrId) ?: throw IOException("云端找不到该文件记录，可能已被删除")
-      else -> throw IllegalArgumentException("Expected TransferItemMeta or transferId")
-    }
-    if (item.unsupportedLayout || item.layout != "single") {
-      throw IOException("当前客户端暂不支持文件格式 \"${item.layout}\"，请先升级 ClipVault")
-    }
-
-    val cfg = requireConfig()
-    val webdav = clientFactory(cfg)
-    val vaultKey = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false)
-      ?: throw IOException("云端未找到 vault.json")
-    val dataKey = dataPath(cfg.prefix, item.id)
-    val expectedEncrypted = TransferCrypto.encryptedStreamLength(item.size, item.chunkSize)
-
-    destFile.parentFile?.mkdirs()
-    val tempFile = File(destFile.parentFile, ".clipvault-dl-${TransferCrypto.randomTransferId().take(12)}.tmp")
-    val op = ActiveTransferOp()
-    activeOps[opId] = op
-    var committed = false
-    try {
-      val found = webdav.getStream(
-        key = dataKey,
-        callHolder = { op.call = it },
-      ) { inStream, contentLength ->
-        if (contentLength != null && contentLength != expectedEncrypted) {
-          throw IOException("云端加密文件长度不匹配 (expected=$expectedEncrypted, actual=$contentLength)")
-        }
-        FileOutputStream(tempFile).use { outStream ->
-          TransferCrypto.decryptStreamTo(
-            vaultKey = vaultKey,
-            transferId = item.id,
-            remoteDataPath = dataKey,
-            expectedSize = item.size,
-            expectedSha256 = item.sha256,
-            expectedChunkSize = item.chunkSize,
-            encryptedStream = inStream,
-            output = outStream,
-            isCancelled = { op.cancelled.get() },
-            onProgress = { done -> onProgress?.invoke(done, item.size) },
-          )
-        }
+    return withRegisteredOp(opId) { op ->
+      checkCancelled(op, "已取消下载")
+      val item = when (itemOrId) {
+        is TransferItemMeta -> itemOrId
+        is String -> getTransferMeta(itemOrId) ?: throw IOException("云端找不到该文件记录，可能已被删除")
+        else -> throw IllegalArgumentException("Expected TransferItemMeta or transferId")
       }
-      if (!found) throw IOException("云端加密文件数据已不存在，可能已被其他设备删除")
-      if (destFile.exists()) destFile.delete()
-      if (!tempFile.renameTo(destFile)) {
-        tempFile.copyTo(destFile, overwrite = true)
-        tempFile.delete()
+      checkCancelled(op, "已取消下载")
+      if (item.unsupportedLayout || item.layout != "single") {
+        throw IOException("当前客户端暂不支持文件格式 \"${item.layout}\"，请先升级 ClipVault")
       }
-      committed = true
-      return item
-    } finally {
-      activeOps.remove(opId, op)
-      if (!committed && tempFile.exists()) tempFile.delete()
+
+      val cfg = requireConfig()
+      val webdav = clientFactory(cfg)
+      val resolvedVault = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false)
+        ?: throw IOException("云端未找到 vault.json")
+      checkCancelled(op, "已取消下载")
+      val dataKey = dataPath(cfg.prefix, item.id)
+      val expectedEncrypted = TransferCrypto.encryptedStreamLength(item.size, item.chunkSize)
+
+      destFile.parentFile?.mkdirs()
+      val tempFile = File(destFile.parentFile, ".clipvault-dl-${TransferCrypto.randomTransferId().take(12)}.tmp")
+      var committed = false
+      try {
+        onProgress?.invoke(item.name, 0L, item.size)
+        val found = webdav.getStream(
+          key = dataKey,
+          callHolder = { op.attachCall(it) },
+        ) { inStream, contentLength ->
+          if (contentLength != null && contentLength != expectedEncrypted) {
+            throw IOException("云端加密文件长度不匹配 (expected=$expectedEncrypted, actual=$contentLength)")
+          }
+          FileOutputStream(tempFile).use { outStream ->
+            TransferCrypto.decryptStreamTo(
+              vaultKey = resolvedVault.key,
+              transferId = item.id,
+              remoteDataPath = dataKey,
+              expectedSize = item.size,
+              expectedSha256 = item.sha256,
+              expectedChunkSize = item.chunkSize,
+              encryptedStream = inStream,
+              output = outStream,
+              isCancelled = { op.cancelled.get() },
+              onProgress = { done -> onProgress?.invoke(item.name, done, item.size) },
+            )
+          }
+        }
+        if (!found) throw IOException("云端加密文件数据已不存在，可能已被其他设备删除")
+        checkCancelled(op, "已取消下载")
+        if (destFile.exists()) destFile.delete()
+        if (!tempFile.renameTo(destFile)) {
+          tempFile.copyTo(destFile, overwrite = true)
+          tempFile.delete()
+        }
+        committed = true
+        item
+      } finally {
+        if (!committed && tempFile.exists()) tempFile.delete()
+      }
     }
   }
 
   /**
-   * Streams decrypted file to MediaStore.Downloads on Android 10+ (API 29+, zero storage permissions).
-   * On API 24-28, writes verified file to cacheDir/transfer-open and signals requiresSafFallback=true
-   * so ClipVaultNativeModule can launch ACTION_CREATE_DOCUMENT safely without WRITE_EXTERNAL_STORAGE.
+   * Streams decrypted file to MediaStore.Downloads on Android 10+ (API 29+, zero storage permissions)
+   * using a temporary staging file that is always cleaned up after copy.
+   * On API 24-28, writes verified file to cacheDir/transfer-staging and signals requiresSafFallback=true
+   * so ClipVaultNativeModule launches ACTION_CREATE_DOCUMENT and deletes the temp file in finally.
    */
   fun downloadToDownloads(
     context: Context,
     id: String,
     opId: String = "dl-" + TransferCrypto.randomTransferId().take(8),
-    onProgress: ((transferred: Long, total: Long) -> Unit)? = null,
+    onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): TransferDownloadResult {
-    val openDir = File(context.applicationContext.cacheDir, "transfer-open/$id").apply { mkdirs() }
-    val item = getTransferMeta(id) ?: throw IOException("云端找不到该文件记录，可能已被删除")
-    val safeName = TransferCrypto.sanitizeFileName(item.name)
-    val verifiedCacheFile = File(openDir, safeName)
-    downloadToFile(item, verifiedCacheFile, opId, onProgress)
+    return withRegisteredOp(opId) { op ->
+      checkCancelled(op, "已取消下载")
+      val stagingDir = File(context.applicationContext.cacheDir, "transfer-staging").apply { mkdirs() }
+      val item = getTransferMeta(id) ?: throw IOException("云端找不到该文件记录，可能已被删除")
+      checkCancelled(op, "已取消下载")
+      val safeName = TransferCrypto.sanitizeFileName(item.name)
+      val stagedFile = File(stagingDir, "save-${TransferCrypto.randomTransferId().take(12)}.tmp")
+      var handedOffToSaf = false
+      try {
+        downloadToFile(item, stagedFile, opId, onProgress)
+        checkCancelled(op, "已取消下载")
 
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      return TransferDownloadResult(
-        savedUriOrPath = verifiedCacheFile.absolutePath,
-        fileName = safeName,
-        mime = item.mime,
-        sha256 = item.sha256,
-        requiresSafFallback = true,
-      )
-    }
-
-    val resolver = context.applicationContext.contentResolver
-    val values = ContentValues().apply {
-      put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-      put(MediaStore.Downloads.MIME_TYPE, item.mime.ifBlank { "application/octet-stream" })
-      put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/ClipVault")
-      put(MediaStore.Downloads.IS_PENDING, 1)
-    }
-    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-      ?: throw IOException("无法写入手机 Downloads 目录")
-    try {
-      resolver.openOutputStream(uri)?.use { out ->
-        FileInputStream(verifiedCacheFile).use { input ->
-          input.copyTo(out, bufferSize = 64 * 1024)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+          handedOffToSaf = true
+          return@withRegisteredOp TransferDownloadResult(
+            savedUriOrPath = stagedFile.absolutePath,
+            fileName = safeName,
+            mime = item.mime,
+            sha256 = item.sha256,
+            requiresSafFallback = true,
+          )
         }
-        out.flush()
-      } ?: throw IOException("无法打开 Downloads 写入流")
-      val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-      resolver.update(uri, done, null, null)
-      return TransferDownloadResult(
-        savedUriOrPath = uri.toString(),
-        fileName = safeName,
-        mime = item.mime,
-        sha256 = item.sha256,
-        requiresSafFallback = false,
-      )
-    } catch (e: Exception) {
-      resolver.delete(uri, null, null)
-      throw e
+
+        val resolver = context.applicationContext.contentResolver
+        val values = ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+          put(MediaStore.Downloads.MIME_TYPE, item.mime.ifBlank { "application/octet-stream" })
+          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/ClipVault")
+          put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+          ?: throw IOException("无法写入手机 Downloads 目录")
+        try {
+          resolver.openOutputStream(uri)?.use { out ->
+            FileInputStream(stagedFile).use { input ->
+              val buf = ByteArray(64 * 1024)
+              while (true) {
+                checkCancelled(op, "已取消下载")
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+              }
+            }
+            out.flush()
+          } ?: throw IOException("无法打开 Downloads 写入流")
+          val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+          resolver.update(uri, done, null, null)
+          TransferDownloadResult(
+            savedUriOrPath = uri.toString(),
+            fileName = safeName,
+            mime = item.mime,
+            sha256 = item.sha256,
+            requiresSafFallback = false,
+          )
+        } catch (e: Exception) {
+          resolver.delete(uri, null, null)
+          throw e
+        }
+      } finally {
+        if (!handedOffToSaf && stagedFile.exists()) {
+          stagedFile.delete()
+        }
+      }
     }
   }
 
@@ -690,14 +790,19 @@ class NativeTransferManager(
     context: Context,
     id: String,
     opId: String = "open-" + TransferCrypto.randomTransferId().take(8),
-    onProgress: ((transferred: Long, total: Long) -> Unit)? = null,
+    onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): Pair<File, TransferItemMeta> {
-    val item = getTransferMeta(id) ?: throw IOException("云端找不到该文件记录，可能已被删除")
-    val openDir = File(context.applicationContext.cacheDir, "transfer-open/$id").apply { mkdirs() }
-    val target = File(openDir, TransferCrypto.sanitizeFileName(item.name))
-    downloadToFile(item, target, opId, onProgress)
-    pruneOpenCache(File(context.applicationContext.cacheDir, "transfer-open"), keepId = id)
-    return target to item
+    return withRegisteredOp(opId) { op ->
+      checkCancelled(op, "已取消下载")
+      val item = getTransferMeta(id) ?: throw IOException("云端找不到该文件记录，可能已被删除")
+      checkCancelled(op, "已取消下载")
+      val openDir = File(context.applicationContext.cacheDir, "transfer-open/$id").apply { mkdirs() }
+      val target = File(openDir, TransferCrypto.sanitizeFileName(item.name))
+      downloadToFile(item, target, opId, onProgress)
+      checkCancelled(op, "已取消下载")
+      pruneOpenCache(File(context.applicationContext.cacheDir, "transfer-open"), keepId = id)
+      target to item
+    }
   }
 
   private fun pruneOpenCache(rootDir: File, keepId: String, maxBytes: Long = 256L * 1024L * 1024L) {

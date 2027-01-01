@@ -67,6 +67,8 @@ class TransferNativeTest {
   private class MockDav {
     val files = ConcurrentHashMap<String, ByteArray>()
     val mtimes = ConcurrentHashMap<String, String>()
+    val omittedFromList = ConcurrentHashMap.newKeySet<String>()
+    val errorOnGet = ConcurrentHashMap.newKeySet<String>()
     val dirs = ConcurrentHashMap.newKeySet<String>().apply { add("") }
     val requests = CopyOnWriteArrayList<String>()
     val server = MockWebServer()
@@ -128,7 +130,7 @@ class TransferNativeTest {
                   }
                 }
                 for ((k, v) in files) {
-                  if (k != decoded && k.startsWith(parent) && !k.substring(parent.length).contains('/')) {
+                  if (k != decoded && !omittedFromList.contains(k) && k.startsWith(parent) && !k.substring(parent.length).contains('/')) {
                     appendEntry(k, false, v)
                   }
                 }
@@ -137,6 +139,7 @@ class TransferNativeTest {
               return MockResponse().setResponseCode(207).setBody(sb.toString())
             }
             "GET" -> {
+              if (errorOnGet.contains(decoded)) return MockResponse().setResponseCode(503)
               val data = files[decoded] ?: return MockResponse().setResponseCode(404)
               return MockResponse().setResponseCode(200).setBody(Buffer().write(data))
             }
@@ -520,10 +523,108 @@ class TransferNativeTest {
           "verifier" to CanonicalJson.str(ClipVaultCrypto.toBase64(newVerifier)),
         ),
       )
+      val saltRotatedCalls = java.util.concurrent.atomic.AtomicInteger(0)
+      val manager2 = NativeTransferManager(
+        storage = storage,
+        clock = { nowMs },
+        onVaultSaltRotated = { saltRotatedCalls.incrementAndGet() },
+      )
       dav.putRaw("$prefix/vault.json", rotatedVault.toByteArray(Charsets.UTF_8))
-      manager.listTransfers(forceSweep = false)
+      manager2.listTransfers(forceSweep = false)
       assertTrue("Salt rotation must set markSaltChanged without consuming it", storage.peekSaltChangedFlag())
+      assertEquals("Salt rotation must notify transfer UI callback (GPT B06)", 1, saltRotatedCalls.get())
       assertNotEquals(ClipVaultCrypto.toBase64(newSalt), "")
+    } finally {
+      dav.close()
+    }
+  }
+
+  @Test
+  fun testOrphanSweepRequiresConfirmed404AndConcurrentCancelAndReservedNames() {
+    assertEquals("_CON.backup.txt", TransferCrypto.sanitizeFileName("CON.backup.txt"))
+    assertEquals("_lpt1.tar.gz", TransferCrypto.sanitizeFileName("lpt1.tar.gz"))
+
+    val dav = MockDav()
+    val endpoint = dav.start()
+    val prefix = "clipvault-b01"
+    val passphrase = "clipvault-b01-passphrase"
+    val nowMs = 1_800_000_000_000L
+    val storage = InMemoryTransferStorage(
+      StoredSyncConfig(endpoint = endpoint, prefix = prefix, username = "", password = "", passphrase = passphrase),
+    )
+    val manager = NativeTransferManager(storage = storage, clock = { nowMs })
+    try {
+      val item200 = manager.uploadStream(
+        displayName = "keep-200.txt",
+        plaintextSize = 4,
+        sourceOpener = { ByteArrayInputStream("keep".toByteArray()) },
+      )
+      val item503 = manager.uploadStream(
+        displayName = "keep-503.txt",
+        plaintextSize = 4,
+        sourceOpener = { ByteArrayInputStream("hold".toByteArray()) },
+      )
+      val sdf = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+      }
+      val oldDate = sdf.format(Date(nowMs - 30L * 3600L * 1000L))
+      // Simulate WebDAV 207 partial failure omitting both .meta.enc entries from PROPFIND
+      dav.omittedFromList.add("$prefix/transfers/items/${item200.id}.meta.enc")
+      dav.mtimes["$prefix/transfers/data/${item200.id}.bin.enc"] = oldDate
+      dav.omittedFromList.add("$prefix/transfers/items/${item503.id}.meta.enc")
+      dav.errorOnGet.add("$prefix/transfers/items/${item503.id}.meta.enc")
+      dav.mtimes["$prefix/transfers/data/${item503.id}.bin.enc"] = oldDate
+      // Confirmed orphan whose direct meta GET returns 404
+      val realOrphan = "$prefix/transfers/data/44444444444444444444444444444444.bin.enc"
+      dav.putRaw(realOrphan, byteArrayOf(9), oldDate)
+
+      NativeTransferManager.clearSweepCacheForTest()
+      manager.listTransfers(forceSweep = true)
+
+      assertTrue("Direct GET 200 meta must prevent data deletion (GPT B01)", dav.files.containsKey("$prefix/transfers/data/${item200.id}.bin.enc"))
+      assertTrue("Direct GET 503 meta must prevent data deletion (GPT B01)", dav.files.containsKey("$prefix/transfers/data/${item503.id}.bin.enc"))
+      assertFalse("Confirmed 404 orphan >24h must be swept", dav.files.containsKey(realOrphan))
+
+      // Concurrent cancellation during slow streaming upload (GPT B05 / Neon B1)
+      val slowOpId = "op-slow-cancel-test"
+      val startedLatch = java.util.concurrent.CountDownLatch(1)
+      val cancelId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      val slowInput = object : java.io.InputStream() {
+        var remaining = 200_000
+        override fun read(): Int = -1
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+          if (remaining <= 0) return -1
+          startedLatch.countDown()
+          try { Thread.sleep(25) } catch (_: InterruptedException) {}
+          val n = minOf(len, 4096, remaining)
+          remaining -= n
+          return n
+        }
+      }
+      val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+      try {
+        val future = executor.submit<Unit> {
+          manager.uploadStream(
+            displayName = "slow.bin",
+            plaintextSize = 200_000L,
+            sourceOpener = { slowInput },
+            opId = slowOpId,
+            transferId = cancelId,
+          )
+        }
+        assertTrue(startedLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        NativeTransferManager.cancel(slowOpId)
+        try {
+          future.get(10, java.util.concurrent.TimeUnit.SECONDS)
+          fail("Cancelled upload must fail")
+        } catch (_: java.util.concurrent.ExecutionException) {
+          // expected cancellation
+        }
+        assertFalse("Cancelled upload must never publish meta", dav.files.containsKey("$prefix/transfers/items/$cancelId.meta.enc"))
+        assertFalse("Cancelled upload must clean partial data", dav.files.containsKey("$prefix/transfers/data/$cancelId.bin.enc"))
+      } finally {
+        executor.shutdownNow()
+      }
     } finally {
       dav.close()
     }
@@ -549,6 +650,16 @@ class TransferNativeTest {
       assertEquals("stream-ok", body)
       val targetReq = target.takeRequest()
       assertEquals(null, targetReq.getHeader("Authorization"))
+
+      // Redirect with embedded credentials must be rejected (Neon P2-5)
+      val credUrl = targetUrl.replace("http://", "http://evil:pass@")
+      origin.enqueue(MockResponse().setResponseCode(302).addHeader("Location", credUrl))
+      try {
+        dav.getStream("transfers/data/cred.bin.enc") { _, _ -> }
+        fail("Redirect with credentials must be rejected")
+      } catch (_: java.io.IOException) {
+        // expected
+      }
     } finally {
       origin.shutdown()
       target.shutdown()

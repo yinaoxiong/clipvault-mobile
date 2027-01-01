@@ -266,6 +266,9 @@ class WebDavClient(
           if (nextUrl.scheme != "http" && nextUrl.scheme != "https") {
             throw IOException("不支持的 WebDAV 重定向协议")
           }
+          if (nextUrl.username.isNotEmpty() || nextUrl.password.isNotEmpty()) {
+            throw IOException("禁止包含凭据的 WebDAV 重定向地址")
+          }
           if (currentUrl.scheme == "https" && nextUrl.scheme != "https") {
             throw IOException("禁止从 HTTPS 降级重定向到 HTTP")
           }

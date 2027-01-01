@@ -374,7 +374,8 @@ object TransferCrypto {
     val hasExt = dotIdx > 0 && dotIdx < cleaned.length - 1
     var stem = if (hasExt) cleaned.substring(0, dotIdx) else cleaned
     val ext = if (hasExt) cleaned.substring(dotIdx) else ""
-    if (stem.isEmpty() || WINDOWS_RESERVED_STEM.matches(stem)) {
+    val firstSegment = cleaned.substringBefore('.')
+    if (stem.isEmpty() || WINDOWS_RESERVED_STEM.matches(stem) || WINDOWS_RESERVED_STEM.matches(firstSegment)) {
       stem = "_" + stem.ifEmpty { "file" }
     }
     cleaned = stem + ext

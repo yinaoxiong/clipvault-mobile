@@ -221,10 +221,14 @@ function ClipVaultRoot() {
     const pendingShareSub = clipVaultNative?.addListener?.('onPendingSharedFiles', () => {
       void drainSharedTransfers()
     })
+    const vaultChangedSub = clipVaultNative?.addListener?.('onTransferVaultChanged', () => {
+      transfersCtrl.handleVaultSaltChanged()
+    })
 
     return () => {
       progressSub?.remove()
       pendingShareSub?.remove()
+      vaultChangedSub?.remove()
       transfersCtrl.dispose()
       if (transfersControllerRef.current === transfersCtrl) {
         transfersControllerRef.current = null
@@ -252,11 +256,18 @@ function ClipVaultRoot() {
   }, [drainSharedTransfers])
 
   // Auto-load transfer list the first time user opens the Transfers tab when configured
+  // (avoid racing with an active cold-start share upload).
   useEffect(() => {
-    if (tab === 'transfers' && savedConfig && !transfersState.hasLoadedOnce && !transfersState.loading) {
+    if (
+      tab === 'transfers' &&
+      savedConfig &&
+      !transfersState.hasLoadedOnce &&
+      !transfersState.loading &&
+      !transfersState.activeOp
+    ) {
       void transfersControllerRef.current?.refresh(false)
     }
-  }, [tab, savedConfig, transfersState.hasLoadedOnce, transfersState.loading])
+  }, [tab, savedConfig, transfersState.hasLoadedOnce, transfersState.loading, transfersState.activeOp])
 
   const handleKeywordChange = useCallback((nextKeyword: string) => {
     const ctrl = controllerRef.current

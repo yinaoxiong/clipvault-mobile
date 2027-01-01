@@ -74,6 +74,7 @@ export class TransfersSessionController {
   private sessionGen = 0
   private disposed = false
   private currentOpId: string | null = null
+  private cancelledOpIds = new Set<string>()
   private uploadQueue: string[] = []
   private processingQueue = false
 
@@ -126,6 +127,7 @@ export class TransfersSessionController {
   resetForConfigChange(shouldRefresh = false) {
     this.sessionGen += 1
     this.currentOpId = null
+    this.cancelledOpIds.clear()
     this.uploadQueue = []
     this.processingQueue = false
     void this.deps.bridge?.cancelTransfer(null).catch(() => undefined)
@@ -141,6 +143,21 @@ export class TransfersSessionController {
     if (shouldRefresh) {
       void this.refresh(false)
     }
+  }
+
+  /**
+   * Called when NativeTransferManager detects a vault.json salt rotation on the same prefix.
+   * Discards stale items from the previous salt immediately and reloads from the new vault
+   * WITHOUT cancelling an in-flight upload on the already-rotated vault key.
+   */
+  handleVaultSaltChanged() {
+    if (this.disposed) return
+    this.emit({
+      items: [],
+      hasLoadedOnce: false,
+      error: null,
+    })
+    void this.refresh(false)
   }
 
   async refresh(forceSweep = false): Promise<void> {
@@ -195,10 +212,16 @@ export class TransfersSessionController {
 
   async confirmPendingOversize(): Promise<void> {
     const pending = this.state.pendingOversize
-    if (!pending || this.disposed) return
+    if (!pending || this.disposed || this.processingQueue) return
+    const gen = this.sessionGen
+    this.processingQueue = true
     this.emit({ pendingOversize: null })
-    await this.uploadSingleUri(pending.uriString, true)
-    if (!this.disposed && !this.state.pendingOversize) {
+    try {
+      await this.uploadSingleUri(pending.uriString, true)
+    } finally {
+      this.processingQueue = false
+    }
+    if (this.isAlive(gen) && !this.state.pendingOversize) {
       await this.processUploadQueue()
     }
   }
@@ -249,7 +272,7 @@ export class TransfersSessionController {
     })
     try {
       const res = await bridge.uploadTransferUri(uriString, allowOversize, opId)
-      if (!this.isAlive(gen)) return false
+      if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return false
       if (this.currentOpId === opId) {
         this.currentOpId = null
         this.emit({ activeOp: null })
@@ -264,7 +287,7 @@ export class TransfersSessionController {
       }
       return false
     } catch (err) {
-      if (!this.isAlive(gen)) return false
+      if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return false
       if (this.currentOpId === opId) {
         this.currentOpId = null
         this.emit({ activeOp: null })
@@ -299,7 +322,7 @@ export class TransfersSessionController {
     })
     try {
       const res = await bridge.downloadTransferToDownloads(item.id, opId)
-      if (!this.isAlive(gen)) return null
+      if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return null
       if (this.currentOpId === opId) {
         this.currentOpId = null
         this.emit({ activeOp: null })
@@ -311,7 +334,7 @@ export class TransfersSessionController {
       }
       return res
     } catch (err) {
-      if (!this.isAlive(gen)) return null
+      if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return null
       if (this.currentOpId === opId) {
         this.currentOpId = null
         this.emit({ activeOp: null })
@@ -345,14 +368,14 @@ export class TransfersSessionController {
     })
     try {
       await bridge.openTransferFile(item.id, opId)
-      if (!this.isAlive(gen)) return false
+      if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return false
       if (this.currentOpId === opId) {
         this.currentOpId = null
         this.emit({ activeOp: null })
       }
       return true
     } catch (err) {
-      if (!this.isAlive(gen)) return false
+      if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return false
       if (this.currentOpId === opId) {
         this.currentOpId = null
         this.emit({ activeOp: null })
@@ -381,6 +404,7 @@ export class TransfersSessionController {
 
   async cancelActive(): Promise<void> {
     const opId = this.currentOpId
+    if (opId) this.cancelledOpIds.add(opId)
     this.uploadQueue = []
     this.currentOpId = null
     this.emit({ activeOp: null, pendingQueueCount: 0, pendingOversize: null })

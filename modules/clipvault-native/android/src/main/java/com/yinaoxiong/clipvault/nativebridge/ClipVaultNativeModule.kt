@@ -32,7 +32,16 @@ class ClipVaultNativeModule : Module() {
 
   private fun storage(): AndroidKeystoreSyncStorage = AndroidKeystoreSyncStorage(requireContext())
 
-  private fun transferManager(): NativeTransferManager = NativeTransferManager(storage())
+  private fun transferManager(): NativeTransferManager = NativeTransferManager(
+    storage = storage(),
+    onVaultSaltRotated = {
+      try {
+        sendEvent("onTransferVaultChanged", mapOf("ts" to System.currentTimeMillis().toDouble()))
+      } catch (_: Exception) {
+        // Ignore if JS runtime is detached.
+      }
+    },
+  )
 
   private fun emitTransferProgress(
     opId: String,
@@ -63,7 +72,7 @@ class ClipVaultNativeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("ClipVaultNative")
 
-    Events("onTransferProgress", "onPendingSharedFiles")
+    Events("onTransferProgress", "onPendingSharedFiles", "onTransferVaultChanged")
 
     OnCreate {
       PendingTransferShareStore.setListener {
@@ -107,6 +116,7 @@ class ClipVaultNativeModule : Module() {
       if (requestCode == REQ_CREATE_TRANSFER_DOCUMENT) {
         val pending = pendingSafSave.getAndSet(null) ?: return@OnActivityResult
         if (resultCode != Activity.RESULT_OK || data?.data == null) {
+          pending.sourceFile.delete()
           pending.promise.resolve(
             mapOf(
               "savedUriOrPath" to "",
@@ -120,6 +130,7 @@ class ClipVaultNativeModule : Module() {
         val destUri = data.data!!
         val ctx = appContext.reactContext
         if (ctx == null) {
+          pending.sourceFile.delete()
           pending.promise.reject("E_CONTEXT", "Android context unavailable", null)
           return@OnActivityResult
         }
@@ -141,6 +152,8 @@ class ClipVaultNativeModule : Module() {
             )
           } catch (e: Exception) {
             pending.promise.reject("E_SAVE", e.message ?: "保存失败", e)
+          } finally {
+            pending.sourceFile.delete()
           }
         }
       }
@@ -333,8 +346,15 @@ class ClipVaultNativeModule : Module() {
       true
     }
 
-    AsyncFunction("listTransfers") { forceSweep: Boolean ->
-      transferManager().listTransfers(forceSweep = forceSweep).map { it.toBridgeMap() }
+    AsyncFunction("listTransfers") { forceSweep: Boolean, promise: Promise ->
+      val mgr = transferManager()
+      NativeRuntime.ioExecutor.execute {
+        try {
+          promise.resolve(mgr.listTransfers(forceSweep = forceSweep).map { it.toBridgeMap() })
+        } catch (e: Exception) {
+          promise.reject("E_LIST_TRANSFERS", e.message ?: "加载快传列表失败", e)
+        }
+      }
     }
 
     AsyncFunction("pickTransferFiles") { promise: Promise ->
@@ -360,57 +380,78 @@ class ClipVaultNativeModule : Module() {
       }
     }
 
-    AsyncFunction("uploadTransferUri") { uriString: String, allowOversize: Boolean, opId: String ->
+    AsyncFunction("uploadTransferUri") { uriString: String, allowOversize: Boolean, opId: String, promise: Promise ->
       val ctx = requireContext()
+      val mgr = transferManager()
       val uri = Uri.parse(uriString)
-      var lastEmitMs = 0L
-      try {
-        val meta = transferManager().uploadContentUri(
-          context = ctx,
-          uri = uri,
-          allowOversize = allowOversize,
-          opId = opId,
-          senderLabel = "Android",
-          onProgress = { done, total ->
-            val now = System.currentTimeMillis()
-            if (done == 0L || done == total || now - lastEmitMs >= 120L) {
-              lastEmitMs = now
-              emitTransferProgress(opId, "upload", uri.lastPathSegment ?: "文件", null, done, total, "running")
-            }
-          },
-        )
-        emitTransferProgress(opId, "upload", meta.name, meta.id, meta.size, meta.size, "completed")
-        mapOf("item" to meta.toBridgeMap())
-      } catch (e: TransferSoftLimitException) {
-        mapOf(
-          "softLimitExceeded" to mapOf(
-            "code" to "TRANSFER_SOFT_LIMIT_EXCEEDED",
-            "uriString" to uriString,
-            "fileName" to e.fileName,
-            "size" to e.fileSize.toDouble(),
-            "limitBytes" to e.limitBytes.toDouble(),
-          ),
-        )
-      } catch (e: Exception) {
-        emitTransferProgress(opId, "upload", uri.lastPathSegment ?: "文件", null, 0L, 0L, "error", e.message)
-        throw e
+      NativeRuntime.ioExecutor.execute {
+        var lastEmitMs = 0L
+        var lastName = uri.lastPathSegment ?: "文件"
+        try {
+          val meta = mgr.uploadContentUri(
+            context = ctx,
+            uri = uri,
+            allowOversize = allowOversize,
+            opId = opId,
+            senderLabel = "Android",
+            onProgress = { fileName, done, total ->
+              lastName = fileName
+              val now = System.currentTimeMillis()
+              if (done == 0L || done == total || now - lastEmitMs >= 120L) {
+                lastEmitMs = now
+                emitTransferProgress(opId, "upload", fileName, null, done, total, "running")
+              }
+            },
+          )
+          emitTransferProgress(opId, "upload", meta.name, meta.id, meta.size, meta.size, "completed")
+          promise.resolve(mapOf("item" to meta.toBridgeMap()))
+        } catch (e: TransferSoftLimitException) {
+          emitTransferProgress(opId, "upload", e.fileName, null, 0L, e.fileSize, "cancelled")
+          promise.resolve(
+            mapOf(
+              "softLimitExceeded" to mapOf(
+                "code" to "TRANSFER_SOFT_LIMIT_EXCEEDED",
+                "uriString" to uriString,
+                "fileName" to e.fileName,
+                "size" to e.fileSize.toDouble(),
+                "limitBytes" to e.limitBytes.toDouble(),
+              ),
+            ),
+          )
+        } catch (e: Exception) {
+          val cancelled = NativeTransferManager.isCancelled(opId)
+          emitTransferProgress(
+            opId,
+            "upload",
+            lastName,
+            null,
+            0L,
+            0L,
+            if (cancelled) "cancelled" else "error",
+            e.message,
+          )
+          promise.reject(if (cancelled) "E_CANCELLED" else "E_UPLOAD", e.message ?: "上传失败", e)
+        }
       }
     }
 
     AsyncFunction("downloadTransferToDownloads") { id: String, opId: String, promise: Promise ->
       val ctx = requireContext()
+      val mgr = transferManager()
       NativeRuntime.ioExecutor.execute {
         var lastEmitMs = 0L
+        var lastName = id
         try {
-          val res = transferManager().downloadToDownloads(
+          val res = mgr.downloadToDownloads(
             context = ctx,
             id = id,
             opId = opId,
-            onProgress = { done, total ->
+            onProgress = { fileName, done, total ->
+              lastName = fileName
               val now = System.currentTimeMillis()
               if (done == 0L || done == total || now - lastEmitMs >= 120L) {
                 lastEmitMs = now
-                emitTransferProgress(opId, "download", id, id, done, total, "running")
+                emitTransferProgress(opId, "download", fileName, id, done, total, "running")
               }
             },
           )
@@ -418,6 +459,7 @@ class ClipVaultNativeModule : Module() {
           if (res.requiresSafFallback) {
             val activity = appContext.currentActivity
             if (activity == null) {
+              File(res.savedUriOrPath).delete()
               promise.reject("E_ACTIVITY", "当前界面不可用，无法打开保存选择器", null)
               return@execute
             }
@@ -429,6 +471,7 @@ class ClipVaultNativeModule : Module() {
               promise = promise,
             )
             if (!pendingSafSave.compareAndSet(null, pending)) {
+              File(res.savedUriOrPath).delete()
               promise.reject("E_BUSY", "已有保存窗口正在打开", null)
               return@execute
             }
@@ -442,6 +485,7 @@ class ClipVaultNativeModule : Module() {
                 activity.startActivityForResult(createIntent, REQ_CREATE_TRANSFER_DOCUMENT)
               } catch (e: Exception) {
                 pendingSafSave.set(null)
+                pending.sourceFile.delete()
                 promise.reject("E_SAF", e.message ?: "无法打开系统保存对话框", e)
               }
             }
@@ -456,44 +500,87 @@ class ClipVaultNativeModule : Module() {
             )
           }
         } catch (e: Exception) {
-          emitTransferProgress(opId, "download", id, id, 0L, 0L, "error", e.message)
-          promise.reject("E_DOWNLOAD", e.message ?: "下载失败", e)
+          val cancelled = NativeTransferManager.isCancelled(opId)
+          emitTransferProgress(
+            opId,
+            "download",
+            lastName,
+            id,
+            0L,
+            0L,
+            if (cancelled) "cancelled" else "error",
+            e.message,
+          )
+          promise.reject(if (cancelled) "E_CANCELLED" else "E_DOWNLOAD", e.message ?: "下载失败", e)
         }
       }
     }
 
-    AsyncFunction("openTransferFile") { id: String, opId: String ->
+    AsyncFunction("openTransferFile") { id: String, opId: String, promise: Promise ->
       val ctx = requireContext()
-      var lastEmitMs = 0L
-      val (file, meta) = transferManager().downloadForOpen(
-        context = ctx,
-        id = id,
-        opId = opId,
-        onProgress = { done, total ->
-          val now = System.currentTimeMillis()
-          if (done == 0L || done == total || now - lastEmitMs >= 120L) {
-            lastEmitMs = now
-            emitTransferProgress(opId, "download", id, id, done, total, "running")
+      val mgr = transferManager()
+      NativeRuntime.ioExecutor.execute {
+        var lastEmitMs = 0L
+        var lastName = id
+        try {
+          val (file, meta) = mgr.downloadForOpen(
+            context = ctx,
+            id = id,
+            opId = opId,
+            onProgress = { fileName, done, total ->
+              lastName = fileName
+              val now = System.currentTimeMillis()
+              if (done == 0L || done == total || now - lastEmitMs >= 120L) {
+                lastEmitMs = now
+                emitTransferProgress(opId, "download", fileName, id, done, total, "running")
+              }
+            },
+          )
+          if (NativeTransferManager.isCancelled(opId)) {
+            emitTransferProgress(opId, "download", meta.name, meta.id, 0L, meta.size, "cancelled")
+            promise.reject("E_CANCELLED", "已取消打开文件", null)
+            return@execute
           }
-        },
-      )
-      emitTransferProgress(opId, "download", meta.name, meta.id, meta.size, meta.size, "completed")
-      val authority = "${ctx.packageName}.transfer.fileprovider"
-      val contentUri = FileProvider.getUriForFile(ctx, authority, file)
-      val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(contentUri, meta.mime.ifBlank { "application/octet-stream" })
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+          emitTransferProgress(opId, "download", meta.name, meta.id, meta.size, meta.size, "completed")
+          val authority = "${ctx.packageName}.transfer.fileprovider"
+          val contentUri = FileProvider.getUriForFile(ctx, authority, file)
+          val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, meta.mime.ifBlank { "application/octet-stream" })
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          val chooser = Intent.createChooser(viewIntent, "打开 ${meta.name}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          ctx.startActivity(chooser)
+          promise.resolve(mapOf("opened" to true, "fileName" to meta.name))
+        } catch (e: Exception) {
+          val cancelled = NativeTransferManager.isCancelled(opId)
+          emitTransferProgress(
+            opId,
+            "download",
+            lastName,
+            id,
+            0L,
+            0L,
+            if (cancelled) "cancelled" else "error",
+            e.message,
+          )
+          promise.reject(if (cancelled) "E_CANCELLED" else "E_OPEN", e.message ?: "打开文件失败", e)
+        }
       }
-      val chooser = Intent.createChooser(viewIntent, "打开 ${meta.name}").apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      }
-      ctx.startActivity(chooser)
-      mapOf("opened" to true, "fileName" to meta.name)
     }
 
-    AsyncFunction("deleteTransfer") { id: String ->
-      transferManager().deleteTransfer(id, requireContext().cacheDir)
-      true
+    AsyncFunction("deleteTransfer") { id: String, promise: Promise ->
+      val cacheDir = requireContext().cacheDir
+      val mgr = transferManager()
+      NativeRuntime.ioExecutor.execute {
+        try {
+          mgr.deleteTransfer(id, cacheDir)
+          promise.resolve(true)
+        } catch (e: Exception) {
+          promise.reject("E_DELETE", e.message ?: "删除失败", e)
+        }
+      }
     }
 
     AsyncFunction("cancelTransfer") { opId: String? ->

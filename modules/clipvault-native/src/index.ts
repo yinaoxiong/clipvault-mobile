@@ -118,7 +118,7 @@ export interface ClipVaultNativeBridge {
   cancelTransfer(opId: string | null): Promise<boolean>
   drainPendingSharedFiles(): Promise<NativePendingSharedFile[]>
   addListener?(
-    eventName: 'onTransferProgress' | 'onPendingSharedFiles',
+    eventName: 'onTransferProgress' | 'onPendingSharedFiles' | 'onTransferVaultChanged',
     listener: (payload: any) => void,
   ): { remove(): void }
 }
