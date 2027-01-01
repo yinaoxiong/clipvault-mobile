@@ -28,6 +28,18 @@ const NETWORK_SECURITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
 </network-security-config>
 `
 
+const QS_TILE_ICON_XML = `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9 2.5C7.9 2.5 7 3.4 7 4.5H6C4.34 4.5 3 5.84 3 7.5V18.5C3 20.16 4.34 21.5 6 21.5H13.2C12.75 20.9 12.45 20.22 12.3 19.5H6C5.45 19.5 5 19.05 5 18.5V7.5C5 6.95 5.45 6.5 6 6.5H7V7C7 7.83 7.67 8.5 8.5 8.5H15.5C16.33 8.5 17 7.83 17 7V6.5H18C18.55 6.5 19 6.95 19 7.5V12.2C19.72 12.35 20.4 12.66 21 13.1V7.5C21 5.84 19.66 4.5 18 4.5H17C17 3.4 16.1 2.5 15 2.5H9ZM9 4.5H15V6.5H9V4.5ZM8.25 11.25C7.56 11.25 7 11.81 7 12.5C7 13.19 7.56 13.75 8.25 13.75H13.75C14.44 13.75 15 13.19 15 12.5C15 11.81 14.44 11.25 13.75 11.25H8.25ZM8.25 15.25C7.56 15.25 7 15.81 7 16.5C7 17.19 7.56 17.75 8.25 17.75H11.5C12.19 17.75 12.75 17.19 12.75 16.5C12.75 15.81 12.19 15.25 11.5 15.25H8.25ZM18 14C16.62 14 15.5 15.12 15.5 16.5V17.2H15C14.45 17.2 14 17.65 14 18.2V21C14 21.55 14.45 22 15 22H21C21.55 22 22 21.55 22 21V18.2C22 17.65 21.55 17.2 21 17.2H20.5V16.5C20.5 15.12 19.38 14 18 14ZM18 15.6C18.5 15.6 18.9 16 18.9 16.5V17.2H17.1V16.5C17.1 16 17.5 15.6 18 15.6Z" />
+</vector>
+`
+
 function ensureUsesPermissionRemoved(manifest, permissionName) {
   manifest['uses-permission'] = manifest['uses-permission'] || []
   const existing = manifest['uses-permission'].find(
@@ -118,7 +130,7 @@ function withClipVaultManifest(config) {
         $: {
           'android:name': 'com.yinaoxiong.clipvault.nativebridge.ClipVaultQuickTileService',
           'android:label': '发到 ClipVault',
-          'android:icon': '@mipmap/ic_launcher',
+          'android:icon': '@drawable/ic_qs_clipvault',
           'android:exported': 'true',
           'android:permission': 'android.permission.BIND_QUICK_SETTINGS_TILE',
         },
@@ -134,13 +146,17 @@ function withClipVaultManifest(config) {
   })
 }
 
-function withClipVaultNetworkSecurityFile(config) {
+function withClipVaultAndroidResources(config) {
   return withDangerousMod(config, [
     'android',
     async (mod) => {
-      const xmlDir = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res', 'xml')
+      const resRoot = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res')
+      const xmlDir = path.join(resRoot, 'xml')
+      const drawableDir = path.join(resRoot, 'drawable')
       fs.mkdirSync(xmlDir, { recursive: true })
+      fs.mkdirSync(drawableDir, { recursive: true })
       fs.writeFileSync(path.join(xmlDir, 'network_security_config.xml'), NETWORK_SECURITY_CONFIG_XML, 'utf8')
+      fs.writeFileSync(path.join(drawableDir, 'ic_qs_clipvault.xml'), QS_TILE_ICON_XML, 'utf8')
       return mod
     },
   ])
@@ -172,7 +188,7 @@ function withUnsignedReleaseBuild(config) {
 
 module.exports = function withClipVaultAndroid(config) {
   config = withClipVaultManifest(config)
-  config = withClipVaultNetworkSecurityFile(config)
+  config = withClipVaultAndroidResources(config)
   config = withUnsignedReleaseBuild(config)
   return config
 }

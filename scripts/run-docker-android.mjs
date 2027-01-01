@@ -31,7 +31,7 @@ for (const envName of ['http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY',
 const wrappedCmd = `
 set -euo pipefail
 cleanup() {
-  chown -R ${uid}:${gid} /workspace/android /workspace/modules/clipvault-native/android/build 2>/dev/null || true
+  chown -R ${uid}:${gid} /workspace/android /workspace/.expo /workspace/modules/clipvault-native/android/build 2>/dev/null || true
 }
 trap cleanup EXIT
 ${cmd}

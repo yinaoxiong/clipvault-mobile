@@ -3,17 +3,19 @@ import type { ExpoConfig } from 'expo/config'
 const config: ExpoConfig = {
   name: 'ClipVault',
   slug: 'clipvault-mobile',
-  version: '0.1.0',
+  version: '0.1.1',
   scheme: 'clipvault',
   orientation: 'portrait',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
   android: {
     package: 'com.yinaoxiong.clipvault',
-    versionCode: 1,
+    versionCode: 2,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
-      backgroundColor: '#5870ff',
+      backgroundImage: './assets/adaptive-background.png',
+      backgroundColor: '#556BFF',
+      monochromeImage: './assets/monochrome-icon.png',
     },
     blockedPermissions: [
       'android.permission.CAMERA',
