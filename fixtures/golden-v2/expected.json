@@ -1,0 +1,498 @@
+{
+  "desktopCommit": "9085b01a3abc32fe3022c1ef1b5bbe258f8a9fac",
+  "passphrase": "clipvault-golden-test-passphrase-2026",
+  "prefix": "clipvault",
+  "desktopDeviceId": "desktop-golden-mac",
+  "derivedKeyHex": "bbfe4e68de8419e3adb0c6618d253cb1dc66b8a49da41923582730a6a4c70ac7",
+  "vaultHeader": {
+    "version": 1,
+    "salt": "iYYVYbG2RscRMizpNWeXrw==",
+    "verifier": "xDVc5jivemqnHYQA3RqRnUK3ozRTarDM2nJha6jpKxYzF9UIWhBIuhFqBKBix2mPNowFt+MO4YQ="
+  },
+  "manifestPath": "clipvault/manifests/desktop-golden-mac.enc",
+  "snapshotPath": "clipvault/snapshots/desktop-golden-mac/1767150018000-1.enc",
+  "coveredShards": [
+    "clipvault/events/desktop-golden-mac/1767150016000-2.enc"
+  ],
+  "activeShards": [
+    "clipvault/events/desktop-golden-mac/1767150027000-8.enc"
+  ],
+  "expectedVisibleItemIds": [
+    "aae25c26efe06311c69da991ab55ee3a23ce5b083b55f8c6744915e7d3b7154e",
+    "64a8c539bfa7f93d83c29e809b87eee112e3837029ae10841ff7286c5fec72b6",
+    "96f66baa801b963bf0fc7cbf461b2b2666fedfa1223502b2c589c3e5ad580836",
+    "9eaa9adbc31a4b7dadbb7376abc857f000e1b1fda309ceb417b862611e566a88",
+    "a502802602ca9b968e1d92765f74ab2d0994bcffa318b34b35ad8a1224b6c5ed"
+  ],
+  "expectedDeletedItemIds": [
+    "014f5820ec88934a82ec981a129f72311688e95cb591b4703dc3e23d9454a6e4"
+  ],
+  "expectedSkippedSensitiveIds": [
+    "de3b1085c29a473f9854ea1c00503e7cd3023451fde2867ab9cefc57a557cadd",
+    "2388c2c77fb5b196ad32f789be9664ae79460111b2afb20ebd225e95ffae778a"
+  ],
+  "expectedShortText": "https://docs.expo.dev/modules/overview/ — ClipVault / Manifest v2 样卷",
+  "expectedLongText": "[Line 001] ClipVault golden long text / path/to/file_0.ts\n[Line 002] ClipVault golden long text / path/to/file_1.ts\n[Line 003] ClipVault golden long text / path/to/file_2.ts\n[Line 004] ClipVault golden long text / path/to/file_3.ts\n[Line 005] ClipVault golden long text / path/to/file_4.ts\n[Line 006] ClipVault golden long text / path/to/file_5.ts\n[Line 007] ClipVault golden long text / path/to/file_6.ts\n[Line 008] ClipVault golden long text / path/to/file_7.ts\n[Line 009] ClipVault golden long text / path/to/file_8.ts\n[Line 010] ClipVault golden long text / path/to/file_9.ts\n[Line 011] ClipVault golden long text / path/to/file_10.ts\n[Line 012] ClipVault golden long text / path/to/file_11.ts\n[Line 013] ClipVault golden long text / path/to/file_12.ts\n[Line 014] ClipVault golden long text / path/to/file_13.ts\n[Line 015] ClipVault golden long text / path/to/file_14.ts\n[Line 016] ClipVault golden long text / path/to/file_15.ts\n[Line 017] ClipVault golden long text / path/to/file_16.ts\n[Line 018] ClipVault golden long text / path/to/file_17.ts\n[Line 019] ClipVault golden long text / path/to/file_18.ts\n[Line 020] ClipVault golden long text / path/to/file_19.ts\n[Line 021] ClipVault golden long text / path/to/file_20.ts\n[Line 022] ClipVault golden long text / path/to/file_21.ts\n[Line 023] ClipVault golden long text / path/to/file_22.ts\n[Line 024] ClipVault golden long text / path/to/file_23.ts\n[Line 025] ClipVault golden long text / path/to/file_24.ts\n[Line 026] ClipVault golden long text / path/to/file_25.ts\n[Line 027] ClipVault golden long text / path/to/file_26.ts\n[Line 028] ClipVault golden long text / path/to/file_27.ts\n[Line 029] ClipVault golden long text / path/to/file_28.ts\n[Line 030] ClipVault golden long text / path/to/file_29.ts\n[Line 031] ClipVault golden long text / path/to/file_30.ts\n[Line 032] ClipVault golden long text / path/to/file_31.ts\n[Line 033] ClipVault golden long text / path/to/file_32.ts\n[Line 034] ClipVault golden long text / path/to/file_33.ts\n[Line 035] ClipVault golden long text / path/to/file_34.ts\n[Line 036] ClipVault golden long text / path/to/file_35.ts\n[Line 037] ClipVault golden long text / path/to/file_36.ts\n[Line 038] ClipVault golden long text / path/to/file_37.ts\n[Line 039] ClipVault golden long text / path/to/file_38.ts\n[Line 040] ClipVault golden long text / path/to/file_39.ts\n[Line 041] ClipVault golden long text / path/to/file_40.ts\n[Line 042] ClipVault golden long text / path/to/file_41.ts\n[Line 043] ClipVault golden long text / path/to/file_42.ts\n[Line 044] ClipVault golden long text / path/to/file_43.ts\n[Line 045] ClipVault golden long text / path/to/file_44.ts\n[Line 046] ClipVault golden long text / path/to/file_45.ts\n[Line 047] ClipVault golden long text / path/to/file_46.ts\n[Line 048] ClipVault golden long text / path/to/file_47.ts\n[Line 049] ClipVault golden long text / path/to/file_48.ts\n[Line 050] ClipVault golden long text / path/to/file_49.ts\n[Line 051] ClipVault golden long text / path/to/file_50.ts\n[Line 052] ClipVault golden long text / path/to/file_51.ts\n[Line 053] ClipVault golden long text / path/to/file_52.ts\n[Line 054] ClipVault golden long text / path/to/file_53.ts\n[Line 055] ClipVault golden long text / path/to/file_54.ts\n[Line 056] ClipVault golden long text / path/to/file_55.ts\n[Line 057] ClipVault golden long text / path/to/file_56.ts\n[Line 058] ClipVault golden long text / path/to/file_57.ts\n[Line 059] ClipVault golden long text / path/to/file_58.ts\n[Line 060] ClipVault golden long text / path/to/file_59.ts\n[Line 061] ClipVault golden long text / path/to/file_60.ts\n[Line 062] ClipVault golden long text / path/to/file_61.ts\n[Line 063] ClipVault golden long text / path/to/file_62.ts\n[Line 064] ClipVault golden long text / path/to/file_63.ts\n[Line 065] ClipVault golden long text / path/to/file_64.ts\n[Line 066] ClipVault golden long text / path/to/file_65.ts\n[Line 067] ClipVault golden long text / path/to/file_66.ts\n[Line 068] ClipVault golden long text / path/to/file_67.ts\n[Line 069] ClipVault golden long text / path/to/file_68.ts\n[Line 070] ClipVault golden long text / path/to/file_69.ts\n[Line 071] ClipVault golden long text / path/to/file_70.ts\n[Line 072] ClipVault golden long text / path/to/file_71.ts\n[Line 073] ClipVault golden long text / path/to/file_72.ts\n[Line 074] ClipVault golden long text / path/to/file_73.ts\n[Line 075] ClipVault golden long text / path/to/file_74.ts\n[Line 076] ClipVault golden long text / path/to/file_75.ts\n[Line 077] ClipVault golden long text / path/to/file_76.ts\n[Line 078] ClipVault golden long text / path/to/file_77.ts\n[Line 079] ClipVault golden long text / path/to/file_78.ts\n[Line 080] ClipVault golden long text / path/to/file_79.ts\n[Line 081] ClipVault golden long text / path/to/file_80.ts\n[Line 082] ClipVault golden long text / path/to/file_81.ts\n[Line 083] ClipVault golden long text / path/to/file_82.ts\n[Line 084] ClipVault golden long text / path/to/file_83.ts\n[Line 085] ClipVault golden long text / path/to/file_84.ts\n[Line 086] ClipVault golden long text / path/to/file_85.ts\n[Line 087] ClipVault golden long text / path/to/file_86.ts\n[Line 088] ClipVault golden long text / path/to/file_87.ts\n[Line 089] ClipVault golden long text / path/to/file_88.ts\n[Line 090] ClipVault golden long text / path/to/file_89.ts\n[Line 091] ClipVault golden long text / path/to/file_90.ts\n[Line 092] ClipVault golden long text / path/to/file_91.ts\n[Line 093] ClipVault golden long text / path/to/file_92.ts\n[Line 094] ClipVault golden long text / path/to/file_93.ts\n[Line 095] ClipVault golden long text / path/to/file_94.ts\n[Line 096] ClipVault golden long text / path/to/file_95.ts\n[Line 097] ClipVault golden long text / path/to/file_96.ts\n[Line 098] ClipVault golden long text / path/to/file_97.ts\n[Line 099] ClipVault golden long text / path/to/file_98.ts\n[Line 100] ClipVault golden long text / path/to/file_99.ts\n[Line 101] ClipVault golden long text / path/to/file_100.ts\n[Line 102] ClipVault golden long text / path/to/file_101.ts\n[Line 103] ClipVault golden long text / path/to/file_102.ts\n[Line 104] ClipVault golden long text / path/to/file_103.ts\n[Line 105] ClipVault golden long text / path/to/file_104.ts\n[Line 106] ClipVault golden long text / path/to/file_105.ts\n[Line 107] ClipVault golden long text / path/to/file_106.ts\n[Line 108] ClipVault golden long text / path/to/file_107.ts\n[Line 109] ClipVault golden long text / path/to/file_108.ts\n[Line 110] ClipVault golden long text / path/to/file_109.ts\n[Line 111] ClipVault golden long text / path/to/file_110.ts\n[Line 112] ClipVault golden long text / path/to/file_111.ts\n[Line 113] ClipVault golden long text / path/to/file_112.ts\n[Line 114] ClipVault golden long text / path/to/file_113.ts\n[Line 115] ClipVault golden long text / path/to/file_114.ts\n[Line 116] ClipVault golden long text / path/to/file_115.ts\n[Line 117] ClipVault golden long text / path/to/file_116.ts\n[Line 118] ClipVault golden long text / path/to/file_117.ts\n[Line 119] ClipVault golden long text / path/to/file_118.ts\n[Line 120] ClipVault golden long text / path/to/file_119.ts",
+  "expectedImageDataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8DwH4iZgJQRAAoBA/2M4N8AAAAASUVORK5CYII=",
+  "expectedIncrementalText": "Incremental shard text after snapshot: git status --short",
+  "files": {
+    "clipvault/blobs/66/66735f22c69aa4c38c4df953feb13d777957de7430e6dde781466efe0e478e09.enc": {
+      "file": "remote/clipvault/blobs/66/66735f22c69aa4c38c4df953feb13d777957de7430e6dde781466efe0e478e09.enc",
+      "size": 179,
+      "sha256": "23958a806722fc8b58b238fdfafb95c9d5fcbb3406464d264d3dd3c5a584b46d"
+    },
+    "clipvault/blobs/b4/b4144d62fa95f9a21af47c52702274891f77e2d2844b8713c42e639e07249dab.enc": {
+      "file": "remote/clipvault/blobs/b4/b4144d62fa95f9a21af47c52702274891f77e2d2844b8713c42e639e07249dab.enc",
+      "size": 7261,
+      "sha256": "17790027fb10b7e375f2785a2f07c01fe38ba690dcd6c8218e1fd11a32b34f0b"
+    },
+    "clipvault/events/desktop-golden-mac/1767150016000-2.enc": {
+      "file": "remote/clipvault/events/desktop-golden-mac/1767150016000-2.enc",
+      "size": 989,
+      "sha256": "d419be9a72627520f9c5e259ae011235b468bd6b16edea4b51ab263d2421bf47"
+    },
+    "clipvault/events/desktop-golden-mac/1767150027000-8.enc": {
+      "file": "remote/clipvault/events/desktop-golden-mac/1767150027000-8.enc",
+      "size": 468,
+      "sha256": "e15cb804820ce64b3603ddc547a7e9638157b5d81dcd061166412955473f5ca7"
+    },
+    "clipvault/manifests/desktop-golden-mac.enc": {
+      "file": "remote/clipvault/manifests/desktop-golden-mac.enc",
+      "size": 224,
+      "sha256": "06beb0617700b8f628a34e26f02aae05a08e0a3e329b90d123b171049b1f112f"
+    },
+    "clipvault/snapshots/desktop-golden-mac/1767150018000-1.enc": {
+      "file": "remote/clipvault/snapshots/desktop-golden-mac/1767150018000-1.enc",
+      "size": 1180,
+      "sha256": "1fbcf00c50efc523280e4cbb59d29c48cc4c6c31de20cef74c3378854d05b95e"
+    },
+    "clipvault/vault.json": {
+      "file": "remote/clipvault/vault.json",
+      "size": 137,
+      "sha256": "516215992463384dfe4229ec232f1f5541996c44c48f266fa4efb9f1a02aba4e"
+    }
+  },
+  "decryptedJson": {
+    "clipvault/events/desktop-golden-mac/1767150016000-2.enc": [
+      {
+        "type": "upsert",
+        "item": {
+          "id": "aae25c26efe06311c69da991ab55ee3a23ce5b083b55f8c6744915e7d3b7154e",
+          "kind": "text",
+          "createdAt": 1767150002000,
+          "updatedAt": 1767150005000,
+          "pinned": true,
+          "favorite": true,
+          "tags": [
+            "expo",
+            "文档"
+          ],
+          "sensitive": false,
+          "preview": "https://docs.expo.dev/modules/overview/ — ClipVault / Manifest v2 样卷",
+          "byteSize": 74,
+          "revision": {
+            "at": 1767150005000,
+            "deviceId": "desktop-golden-mac",
+            "seq": 2
+          },
+          "payload": {
+            "type": "inline",
+            "content": {
+              "kind": "text",
+              "text": "https://docs.expo.dev/modules/overview/ — ClipVault / Manifest v2 样卷"
+            }
+          },
+          "sourceApp": "Google Chrome",
+          "remark": "参考链接"
+        }
+      },
+      {
+        "type": "upsert",
+        "item": {
+          "id": "64a8c539bfa7f93d83c29e809b87eee112e3837029ae10841ff7286c5fec72b6",
+          "kind": "text",
+          "createdAt": 1767150007000,
+          "updatedAt": 1767150007000,
+          "pinned": false,
+          "favorite": false,
+          "tags": [],
+          "sensitive": false,
+          "preview": "[Line 001] ClipVault golden long text / path/to/file_0.ts\n[Line 002] ClipVault golden long text / path/to/file_1.ts\n[Line 003] ClipVault golden long text / path/to/file_2.ts\n[Line 004] ClipVault golden long text / path/to/file_3.ts\n[Line 005] ClipVault golden long text / path/to/file_4.ts\n[Line 006] ClipVault golden lo",
+          "byteSize": 7089,
+          "revision": {
+            "at": 1767150007000,
+            "deviceId": "desktop-golden-mac",
+            "seq": 3
+          },
+          "payload": {
+            "type": "blob",
+            "hash": "64a8c539bfa7f93d83c29e809b87eee112e3837029ae10841ff7286c5fec72b6",
+            "encrypted": false
+          },
+          "sourceApp": "VS Code"
+        }
+      },
+      {
+        "type": "upsert",
+        "item": {
+          "id": "96f66baa801b963bf0fc7cbf461b2b2666fedfa1223502b2c589c3e5ad580836",
+          "kind": "image",
+          "createdAt": 1767150009000,
+          "updatedAt": 1767150009000,
+          "pinned": false,
+          "favorite": false,
+          "tags": [],
+          "sensitive": false,
+          "preview": "Image",
+          "byteSize": 74,
+          "revision": {
+            "at": 1767150009000,
+            "deviceId": "desktop-golden-mac",
+            "seq": 4
+          },
+          "payload": {
+            "type": "blob",
+            "hash": "96f66baa801b963bf0fc7cbf461b2b2666fedfa1223502b2c589c3e5ad580836",
+            "encrypted": false
+          },
+          "sourceApp": "Preview"
+        }
+      },
+      {
+        "type": "upsert",
+        "item": {
+          "id": "9eaa9adbc31a4b7dadbb7376abc857f000e1b1fda309ceb417b862611e566a88",
+          "kind": "files",
+          "createdAt": 1767150011000,
+          "updatedAt": 1767150011000,
+          "pinned": false,
+          "favorite": false,
+          "tags": [],
+          "sensitive": false,
+          "preview": "clipvault-v1.4.1.upxs, SHA256SUMS.txt",
+          "byteSize": 224,
+          "revision": {
+            "at": 1767150011000,
+            "deviceId": "desktop-golden-mac",
+            "seq": 5
+          },
+          "payload": {
+            "type": "inline",
+            "content": {
+              "kind": "files",
+              "files": [
+                {
+                  "path": "/Users/demo/Downloads/clipvault-v1.4.1.upxs",
+                  "name": "clipvault-v1.4.1.upxs",
+                  "isDirectory": false
+                },
+                {
+                  "path": "/Users/demo/Downloads/SHA256SUMS.txt",
+                  "name": "SHA256SUMS.txt",
+                  "isDirectory": false
+                }
+              ]
+            }
+          },
+          "sourceApp": "Finder"
+        }
+      },
+      {
+        "type": "upsert",
+        "item": {
+          "id": "014f5820ec88934a82ec981a129f72311688e95cb591b4703dc3e23d9454a6e4",
+          "kind": "text",
+          "createdAt": 1767150013000,
+          "updatedAt": 1767150013000,
+          "pinned": false,
+          "favorite": false,
+          "tags": [],
+          "sensitive": false,
+          "preview": "Temporary text to be deleted via LWW tombstone",
+          "byteSize": 46,
+          "revision": {
+            "at": 1767150013000,
+            "deviceId": "desktop-golden-mac",
+            "seq": 6
+          },
+          "payload": {
+            "type": "inline",
+            "content": {
+              "kind": "text",
+              "text": "Temporary text to be deleted via LWW tombstone"
+            }
+          },
+          "sourceApp": "Terminal"
+        }
+      }
+    ],
+    "clipvault/events/desktop-golden-mac/1767150027000-8.enc": [
+      {
+        "type": "upsert",
+        "item": {
+          "id": "a502802602ca9b968e1d92765f74ab2d0994bcffa318b34b35ad8a1224b6c5ed",
+          "kind": "text",
+          "createdAt": 1767150024000,
+          "updatedAt": 1767150024000,
+          "pinned": false,
+          "favorite": false,
+          "tags": [],
+          "sensitive": false,
+          "preview": "Incremental shard text after snapshot: git status --short",
+          "byteSize": 57,
+          "revision": {
+            "at": 1767150024000,
+            "deviceId": "desktop-golden-mac",
+            "seq": 8
+          },
+          "payload": {
+            "type": "inline",
+            "content": {
+              "kind": "text",
+              "text": "Incremental shard text after snapshot: git status --short"
+            }
+          },
+          "sourceApp": "iTerm2"
+        }
+      },
+      {
+        "type": "delete",
+        "id": "014f5820ec88934a82ec981a129f72311688e95cb591b4703dc3e23d9454a6e4",
+        "revision": {
+          "at": 1767150026000,
+          "deviceId": "desktop-golden-mac",
+          "seq": 9
+        }
+      },
+      {
+        "type": "delete",
+        "id": "2388c2c77fb5b196ad32f789be9664ae79460111b2afb20ebd225e95ffae778a",
+        "revision": {
+          "at": 1767150099999,
+          "deviceId": "desktop-golden-mac",
+          "seq": 9002
+        },
+        "sensitive": true
+      }
+    ],
+    "clipvault/manifests/desktop-golden-mac.enc": {
+      "version": 2,
+      "deviceId": "desktop-golden-mac",
+      "snapshot": {
+        "path": "clipvault/snapshots/desktop-golden-mac/1767150018000-1.enc",
+        "createdAt": 1767150018000
+      },
+      "activeShards": [
+        "clipvault/events/desktop-golden-mac/1767150027000-8.enc"
+      ],
+      "coveredShards": [
+        {
+          "path": "clipvault/events/desktop-golden-mac/1767150016000-2.enc",
+          "coveredAt": 1767150018000,
+          "coveredSeq": 1
+        }
+      ],
+      "updatedAt": 1767150029000
+    },
+    "clipvault/snapshots/desktop-golden-mac/1767150018000-1.enc": {
+      "version": 1,
+      "events": [
+        {
+          "type": "upsert",
+          "item": {
+            "id": "aae25c26efe06311c69da991ab55ee3a23ce5b083b55f8c6744915e7d3b7154e",
+            "kind": "text",
+            "revision": {
+              "at": 1767150005000,
+              "deviceId": "desktop-golden-mac",
+              "seq": 2
+            },
+            "payload": {
+              "type": "inline",
+              "content": {
+                "kind": "text",
+                "text": "https://docs.expo.dev/modules/overview/ — ClipVault / Manifest v2 样卷"
+              }
+            },
+            "createdAt": 1767150002000,
+            "updatedAt": 1767150005000,
+            "byteSize": 74,
+            "pinned": true,
+            "favorite": true,
+            "preview": "https://docs.expo.dev/modules/overview/ — ClipVault / Manifest v2 样卷",
+            "tags": [
+              "expo",
+              "文档"
+            ],
+            "remark": "参考链接",
+            "sensitive": false,
+            "sourceApp": "Google Chrome"
+          }
+        },
+        {
+          "type": "upsert",
+          "item": {
+            "id": "64a8c539bfa7f93d83c29e809b87eee112e3837029ae10841ff7286c5fec72b6",
+            "kind": "text",
+            "revision": {
+              "at": 1767150007000,
+              "deviceId": "desktop-golden-mac",
+              "seq": 3
+            },
+            "payload": {
+              "type": "blob",
+              "hash": "64a8c539bfa7f93d83c29e809b87eee112e3837029ae10841ff7286c5fec72b6",
+              "encrypted": false
+            },
+            "createdAt": 1767150007000,
+            "updatedAt": 1767150007000,
+            "byteSize": 7089,
+            "pinned": false,
+            "favorite": false,
+            "preview": "[Line 001] ClipVault golden long text / path/to/file_0.ts\n[Line 002] ClipVault golden long text / path/to/file_1.ts\n[Line 003] ClipVault golden long text / path/to/file_2.ts\n[Line 004] ClipVault golden long text / path/to/file_3.ts\n[Line 005] ClipVault golden long text / path/to/file_4.ts\n[Line 006] ClipVault golden lo",
+            "tags": [],
+            "sensitive": false,
+            "sourceApp": "VS Code"
+          }
+        },
+        {
+          "type": "upsert",
+          "item": {
+            "id": "96f66baa801b963bf0fc7cbf461b2b2666fedfa1223502b2c589c3e5ad580836",
+            "kind": "image",
+            "revision": {
+              "at": 1767150009000,
+              "deviceId": "desktop-golden-mac",
+              "seq": 4
+            },
+            "payload": {
+              "type": "blob",
+              "hash": "96f66baa801b963bf0fc7cbf461b2b2666fedfa1223502b2c589c3e5ad580836",
+              "encrypted": false
+            },
+            "createdAt": 1767150009000,
+            "updatedAt": 1767150009000,
+            "byteSize": 74,
+            "pinned": false,
+            "favorite": false,
+            "preview": "Image",
+            "tags": [],
+            "sensitive": false,
+            "sourceApp": "Preview"
+          }
+        },
+        {
+          "type": "upsert",
+          "item": {
+            "id": "9eaa9adbc31a4b7dadbb7376abc857f000e1b1fda309ceb417b862611e566a88",
+            "kind": "files",
+            "revision": {
+              "at": 1767150011000,
+              "deviceId": "desktop-golden-mac",
+              "seq": 5
+            },
+            "payload": {
+              "type": "inline",
+              "content": {
+                "kind": "files",
+                "files": [
+                  {
+                    "path": "/Users/demo/Downloads/clipvault-v1.4.1.upxs",
+                    "name": "clipvault-v1.4.1.upxs",
+                    "isDirectory": false
+                  },
+                  {
+                    "path": "/Users/demo/Downloads/SHA256SUMS.txt",
+                    "name": "SHA256SUMS.txt",
+                    "isDirectory": false
+                  }
+                ]
+              }
+            },
+            "createdAt": 1767150011000,
+            "updatedAt": 1767150011000,
+            "byteSize": 224,
+            "pinned": false,
+            "favorite": false,
+            "preview": "clipvault-v1.4.1.upxs, SHA256SUMS.txt",
+            "tags": [],
+            "sensitive": false,
+            "sourceApp": "Finder"
+          }
+        },
+        {
+          "type": "upsert",
+          "item": {
+            "id": "014f5820ec88934a82ec981a129f72311688e95cb591b4703dc3e23d9454a6e4",
+            "kind": "text",
+            "revision": {
+              "at": 1767150013000,
+              "deviceId": "desktop-golden-mac",
+              "seq": 6
+            },
+            "payload": {
+              "type": "inline",
+              "content": {
+                "kind": "text",
+                "text": "Temporary text to be deleted via LWW tombstone"
+              }
+            },
+            "createdAt": 1767150013000,
+            "updatedAt": 1767150013000,
+            "byteSize": 46,
+            "pinned": false,
+            "favorite": false,
+            "preview": "Temporary text to be deleted via LWW tombstone",
+            "tags": [],
+            "sensitive": false,
+            "sourceApp": "Terminal"
+          }
+        },
+        {
+          "type": "upsert",
+          "item": {
+            "id": "de3b1085c29a473f9854ea1c00503e7cd3023451fde2867ab9cefc57a557cadd",
+            "kind": "text",
+            "revision": {
+              "at": 1767150000500,
+              "deviceId": "desktop-golden-mac",
+              "seq": 9001
+            },
+            "payload": {
+              "type": "sealed",
+              "base64": "bGVnYWN5LXNlYWxlZA=="
+            },
+            "createdAt": 1767150000500,
+            "updatedAt": 1767150000500,
+            "byteSize": 16,
+            "pinned": false,
+            "favorite": false,
+            "preview": "敏感剪贴板内容",
+            "tags": [],
+            "sensitive": true
+          }
+        }
+      ],
+      "covered": [
+        "clipvault/events/desktop-golden-mac/1767150016000-2.enc"
+      ]
+    },
+    "clipvault/vault.json": {
+      "version": 1,
+      "salt": "iYYVYbG2RscRMizpNWeXrw==",
+      "verifier": "xDVc5jivemqnHYQA3RqRnUK3ozRTarDM2nJha6jpKxYzF9UIWhBIuhFqBKBix2mPNowFt+MO4YQ="
+    }
+  },
+  "blobs": {
+    "96f66baa801b963bf0fc7cbf461b2b2666fedfa1223502b2c589c3e5ad580836": {
+      "remotePath": "clipvault/blobs/66/66735f22c69aa4c38c4df953feb13d777957de7430e6dde781466efe0e478e09.enc",
+      "hmacHex": "66735f22c69aa4c38c4df953feb13d777957de7430e6dde781466efe0e478e09",
+      "plainJsonUtf8": "{\"kind\":\"image\",\"dataUrl\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8DwH4iZgJQRAAoBA/2M4N8AAAAASUVORK5CYII=\"}"
+    },
+    "64a8c539bfa7f93d83c29e809b87eee112e3837029ae10841ff7286c5fec72b6": {
+      "remotePath": "clipvault/blobs/b4/b4144d62fa95f9a21af47c52702274891f77e2d2844b8713c42e639e07249dab.enc",
+      "hmacHex": "b4144d62fa95f9a21af47c52702274891f77e2d2844b8713c42e639e07249dab",
+      "plainJsonUtf8": "{\"kind\":\"text\",\"text\":\"[Line 001] ClipVault golden long text / path/to/file_0.ts\\n[Line 002] ClipVault golden long text / path/to/file_1.ts\\n[Line 003] ClipVault golden long text / path/to/file_2.ts\\n[Line 004] ClipVault golden long text / path/to/file_3.ts\\n[Line 005] ClipVault golden long text / path/to/file_4.ts\\n[Line 006] ClipVault golden long text / path/to/file_5.ts\\n[Line 007] ClipVault golden long text / path/to/file_6.ts\\n[Line 008] ClipVault golden long text / path/to/file_7.ts\\n[Line 009] ClipVault golden long text / path/to/file_8.ts\\n[Line 010] ClipVault golden long text / path/to/file_9.ts\\n[Line 011] ClipVault golden long text / path/to/file_10.ts\\n[Line 012] ClipVault golden long text / path/to/file_11.ts\\n[Line 013] ClipVault golden long text / path/to/file_12.ts\\n[Line 014] ClipVault golden long text / path/to/file_13.ts\\n[Line 015] ClipVault golden long text / path/to/file_14.ts\\n[Line 016] ClipVault golden long text / path/to/file_15.ts\\n[Line 017] ClipVault golden long text / path/to/file_16.ts\\n[Line 018] ClipVault golden long text / path/to/file_17.ts\\n[Line 019] ClipVault golden long text / path/to/file_18.ts\\n[Line 020] ClipVault golden long text / path/to/file_19.ts\\n[Line 021] ClipVault golden long text / path/to/file_20.ts\\n[Line 022] ClipVault golden long text / path/to/file_21.ts\\n[Line 023] ClipVault golden long text / path/to/file_22.ts\\n[Line 024] ClipVault golden long text / path/to/file_23.ts\\n[Line 025] ClipVault golden long text / path/to/file_24.ts\\n[Line 026] ClipVault golden long text / path/to/file_25.ts\\n[Line 027] ClipVault golden long text / path/to/file_26.ts\\n[Line 028] ClipVault golden long text / path/to/file_27.ts\\n[Line 029] ClipVault golden long text / path/to/file_28.ts\\n[Line 030] ClipVault golden long text / path/to/file_29.ts\\n[Line 031] ClipVault golden long text / path/to/file_30.ts\\n[Line 032] ClipVault golden long text / path/to/file_31.ts\\n[Line 033] ClipVault golden long text / path/to/file_32.ts\\n[Line 034] ClipVault golden long text / path/to/file_33.ts\\n[Line 035] ClipVault golden long text / path/to/file_34.ts\\n[Line 036] ClipVault golden long text / path/to/file_35.ts\\n[Line 037] ClipVault golden long text / path/to/file_36.ts\\n[Line 038] ClipVault golden long text / path/to/file_37.ts\\n[Line 039] ClipVault golden long text / path/to/file_38.ts\\n[Line 040] ClipVault golden long text / path/to/file_39.ts\\n[Line 041] ClipVault golden long text / path/to/file_40.ts\\n[Line 042] ClipVault golden long text / path/to/file_41.ts\\n[Line 043] ClipVault golden long text / path/to/file_42.ts\\n[Line 044] ClipVault golden long text / path/to/file_43.ts\\n[Line 045] ClipVault golden long text / path/to/file_44.ts\\n[Line 046] ClipVault golden long text / path/to/file_45.ts\\n[Line 047] ClipVault golden long text / path/to/file_46.ts\\n[Line 048] ClipVault golden long text / path/to/file_47.ts\\n[Line 049] ClipVault golden long text / path/to/file_48.ts\\n[Line 050] ClipVault golden long text / path/to/file_49.ts\\n[Line 051] ClipVault golden long text / path/to/file_50.ts\\n[Line 052] ClipVault golden long text / path/to/file_51.ts\\n[Line 053] ClipVault golden long text / path/to/file_52.ts\\n[Line 054] ClipVault golden long text / path/to/file_53.ts\\n[Line 055] ClipVault golden long text / path/to/file_54.ts\\n[Line 056] ClipVault golden long text / path/to/file_55.ts\\n[Line 057] ClipVault golden long text / path/to/file_56.ts\\n[Line 058] ClipVault golden long text / path/to/file_57.ts\\n[Line 059] ClipVault golden long text / path/to/file_58.ts\\n[Line 060] ClipVault golden long text / path/to/file_59.ts\\n[Line 061] ClipVault golden long text / path/to/file_60.ts\\n[Line 062] ClipVault golden long text / path/to/file_61.ts\\n[Line 063] ClipVault golden long text / path/to/file_62.ts\\n[Line 064] ClipVault golden long text / path/to/file_63.ts\\n[Line 065] ClipVault golden long text / path/to/file_64.ts\\n[Line 066] ClipVault golden long text / path/to/file_65.ts\\n[Line 067] ClipVault golden long text / path/to/file_66.ts\\n[Line 068] ClipVault golden long text / path/to/file_67.ts\\n[Line 069] ClipVault golden long text / path/to/file_68.ts\\n[Line 070] ClipVault golden long text / path/to/file_69.ts\\n[Line 071] ClipVault golden long text / path/to/file_70.ts\\n[Line 072] ClipVault golden long text / path/to/file_71.ts\\n[Line 073] ClipVault golden long text / path/to/file_72.ts\\n[Line 074] ClipVault golden long text / path/to/file_73.ts\\n[Line 075] ClipVault golden long text / path/to/file_74.ts\\n[Line 076] ClipVault golden long text / path/to/file_75.ts\\n[Line 077] ClipVault golden long text / path/to/file_76.ts\\n[Line 078] ClipVault golden long text / path/to/file_77.ts\\n[Line 079] ClipVault golden long text / path/to/file_78.ts\\n[Line 080] ClipVault golden long text / path/to/file_79.ts\\n[Line 081] ClipVault golden long text / path/to/file_80.ts\\n[Line 082] ClipVault golden long text / path/to/file_81.ts\\n[Line 083] ClipVault golden long text / path/to/file_82.ts\\n[Line 084] ClipVault golden long text / path/to/file_83.ts\\n[Line 085] ClipVault golden long text / path/to/file_84.ts\\n[Line 086] ClipVault golden long text / path/to/file_85.ts\\n[Line 087] ClipVault golden long text / path/to/file_86.ts\\n[Line 088] ClipVault golden long text / path/to/file_87.ts\\n[Line 089] ClipVault golden long text / path/to/file_88.ts\\n[Line 090] ClipVault golden long text / path/to/file_89.ts\\n[Line 091] ClipVault golden long text / path/to/file_90.ts\\n[Line 092] ClipVault golden long text / path/to/file_91.ts\\n[Line 093] ClipVault golden long text / path/to/file_92.ts\\n[Line 094] ClipVault golden long text / path/to/file_93.ts\\n[Line 095] ClipVault golden long text / path/to/file_94.ts\\n[Line 096] ClipVault golden long text / path/to/file_95.ts\\n[Line 097] ClipVault golden long text / path/to/file_96.ts\\n[Line 098] ClipVault golden long text / path/to/file_97.ts\\n[Line 099] ClipVault golden long text / path/to/file_98.ts\\n[Line 100] ClipVault golden long text / path/to/file_99.ts\\n[Line 101] ClipVault golden long text / path/to/file_100.ts\\n[Line 102] ClipVault golden long text / path/to/file_101.ts\\n[Line 103] ClipVault golden long text / path/to/file_102.ts\\n[Line 104] ClipVault golden long text / path/to/file_103.ts\\n[Line 105] ClipVault golden long text / path/to/file_104.ts\\n[Line 106] ClipVault golden long text / path/to/file_105.ts\\n[Line 107] ClipVault golden long text / path/to/file_106.ts\\n[Line 108] ClipVault golden long text / path/to/file_107.ts\\n[Line 109] ClipVault golden long text / path/to/file_108.ts\\n[Line 110] ClipVault golden long text / path/to/file_109.ts\\n[Line 111] ClipVault golden long text / path/to/file_110.ts\\n[Line 112] ClipVault golden long text / path/to/file_111.ts\\n[Line 113] ClipVault golden long text / path/to/file_112.ts\\n[Line 114] ClipVault golden long text / path/to/file_113.ts\\n[Line 115] ClipVault golden long text / path/to/file_114.ts\\n[Line 116] ClipVault golden long text / path/to/file_115.ts\\n[Line 117] ClipVault golden long text / path/to/file_116.ts\\n[Line 118] ClipVault golden long text / path/to/file_117.ts\\n[Line 119] ClipVault golden long text / path/to/file_118.ts\\n[Line 120] ClipVault golden long text / path/to/file_119.ts\"}"
+    }
+  }
+}

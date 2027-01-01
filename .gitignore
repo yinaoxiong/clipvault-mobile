@@ -1,0 +1,37 @@
+# Dependencies & caches
+node_modules/
+.expo/
+.cache/
+
+# Generated native projects (regenerated via expo prebuild)
+/android/
+/ios/
+modules/*/android/build/
+modules/*/android/.gradle/
+modules/*/android/.cxx/
+modules/*/ios/build/
+
+# Build & release artifacts
+dist/
+build/
+release/
+*.apk
+*.aab
+*.ipa
+*.orig.*
+
+# Secrets & signing keys (NEVER commit)
+*.p12
+*.jks
+*.keystore
+*.pass
+*.key
+.env
+.env.*
+!.env.example
+signing-secrets*
+
+# OS & editor
+.DS_Store
+Thumbs.db
+*.log

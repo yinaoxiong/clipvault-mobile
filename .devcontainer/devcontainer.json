@@ -1,0 +1,29 @@
+{
+  "name": "clipvault-mobile-dev",
+  "build": {
+    "dockerfile": "../docker/android-builder/Dockerfile",
+    "context": ".."
+  },
+  "runArgs": [
+    "--label",
+    "io.clipvault.mobile.role=devcontainer"
+  ],
+  "mounts": [
+    "source=clipvault-android-npm-cache,target=/root/.npm,type=volume",
+    "source=clipvault-android-gradle-cache,target=/root/.gradle,type=volume"
+  ],
+  "containerEnv": {
+    "CI": "1",
+    "ANDROID_HOME": "/opt/android",
+    "ANDROID_SDK_ROOT": "/opt/android"
+  },
+  "postCreateCommand": "npm ci",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "fwcd.kotlin"
+      ]
+    }
+  }
+}

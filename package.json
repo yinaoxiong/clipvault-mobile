@@ -1,0 +1,34 @@
+{
+  "name": "clipvault-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config vitest.config.ts",
+    "test:desktop-interop": "vitest run --config vitest.interop.config.ts",
+    "export:golden-vectors": "node scripts/export-golden-vectors.mjs",
+    "android:build-local": "node scripts/build-android-local.mjs"
+  },
+  "dependencies": {
+    "expo": "57.0.34",
+    "expo-clipboard": "57.0.2",
+    "expo-file-system": "57.0.7",
+    "expo-sqlite": "57.0.7",
+    "expo-status-bar": "57.0.1",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "react-native-safe-area-context": "5.7.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.28.0",
+    "@expo/config-plugins": "57.0.10",
+    "@types/node": "^22.15.0",
+    "@types/react": "~19.2.2",
+    "babel-preset-expo": "57.0.16",
+    "esbuild": "^0.25.0",
+    "typescript": "~5.9.2",
+    "vitest": "^3.2.4"
+  }
+}
