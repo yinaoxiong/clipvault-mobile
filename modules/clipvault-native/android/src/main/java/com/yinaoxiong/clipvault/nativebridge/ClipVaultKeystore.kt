@@ -57,6 +57,8 @@ interface SyncStateStorage {
   fun consumeSaltChangedFlag(): Boolean
   fun writeLocalBlob(hash: String, plainUtf8: ByteArray)
   fun readLocalBlob(hash: String): ByteArray?
+  fun getTransferSoftLimitBytes(): Long = TransferCrypto.DEFAULT_SOFT_LIMIT_BYTES
+  fun setTransferSoftLimitBytes(limitBytes: Long) {}
 }
 
 /**
@@ -361,6 +363,17 @@ class AndroidKeystoreSyncStorage(context: Context) : SyncStateStorage {
     return if (file.isFile) file.readBytes() else null
   }
 
+  override fun getTransferSoftLimitBytes(): Long = synchronized(processLock) {
+    val raw = prefs.getLong(KEY_TRANSFER_SOFT_LIMIT, TransferCrypto.DEFAULT_SOFT_LIMIT_BYTES)
+    if (raw < 0L) TransferCrypto.DEFAULT_SOFT_LIMIT_BYTES else raw
+  }
+
+  override fun setTransferSoftLimitBytes(limitBytes: Long) = synchronized(processLock) {
+    require(limitBytes >= 0L) { "文件快传软上限不能为负数" }
+    prefs.edit().putLong(KEY_TRANSFER_SOFT_LIMIT, limitBytes).commit()
+    Unit
+  }
+
   private fun trimBlobCacheUnsafe() {
     val files = blobDir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return
     var total = files.sumOf { it.length() }
@@ -387,6 +400,7 @@ class AndroidKeystoreSyncStorage(context: Context) : SyncStateStorage {
     private const val KEY_PENDING_SHARDS_MAP = "pending_shards_by_scope"
     private const val KEY_OUTBOX = "lightweight_outbox"
     private const val KEY_SALT_CHANGED = "salt_changed"
+    private const val KEY_TRANSFER_SOFT_LIMIT = "transfer_soft_limit_bytes"
     private const val MAX_OUTBOX_RECORDS = 200
     private const val MAX_BLOB_CACHE_BYTES = 128L * 1024L * 1024L
     private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")

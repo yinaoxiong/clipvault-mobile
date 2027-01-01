@@ -10,7 +10,10 @@ import {
 import * as Clipboard from 'expo-clipboard'
 import { StatusBar } from 'expo-status-bar'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { clipVaultNative } from './modules/clipvault-native/src'
+import {
+  clipVaultNative,
+  type NativeTransferProgressEvent,
+} from './modules/clipvault-native/src'
 import { createNativeBlobCache, createNativeCryptoProvider } from './src/core/crypto-adapter'
 import { openExpoSqliteDriver } from './src/core/expo-sqlite-driver'
 import { MobileClipboardStore } from './src/core/storage'
@@ -23,8 +26,14 @@ import { HistorySessionController, type HistoryControllerState } from './src/ui/
 import { HistoryScreen } from './src/ui/HistoryScreen'
 import { extractBase64FromDataUrl } from './src/ui/model'
 import { SettingsScreen } from './src/ui/SettingsScreen'
+import {
+  DEFAULT_TRANSFER_SOFT_LIMIT_BYTES,
+  TransfersSessionController,
+  type TransfersControllerState,
+} from './src/ui/transfers-controller'
+import { TransfersScreen } from './src/ui/TransfersScreen'
 
-type ActiveTab = 'history' | 'settings'
+type ActiveTab = 'history' | 'transfers' | 'settings'
 
 function ClipVaultRoot() {
   const systemScheme = useColorScheme()
@@ -33,8 +42,14 @@ function ClipVaultRoot() {
   const theme = useMemo(() => getTheme(themeMode), [themeMode])
 
   const [tab, setTab] = useState<ActiveTab>('history')
+  const tabRef = useRef<ActiveTab>('history')
+  tabRef.current = tab
+
   const [deviceId, setDeviceId] = useState('')
   const [savedConfig, setSavedConfig] = useState<MobileSyncConfig | null>(null)
+  const savedConfigRef = useRef<MobileSyncConfig | null>(null)
+  const configReadyRef = useRef(false)
+
   const [listState, setListState] = useState<HistoryControllerState>({
     items: [],
     totalCount: 0,
@@ -43,6 +58,16 @@ function ClipVaultRoot() {
     filter: 'all',
     hasMore: false,
     loadingMore: false,
+  })
+  const [transfersState, setTransfersState] = useState<TransfersControllerState>({
+    items: [],
+    loading: false,
+    hasLoadedOnce: false,
+    error: null,
+    softLimitBytes: DEFAULT_TRANSFER_SOFT_LIMIT_BYTES,
+    activeOp: null,
+    pendingOversize: null,
+    pendingQueueCount: 0,
   })
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: 'unconfigured' })
   const [sendingClipboard, setSendingClipboard] = useState(false)
@@ -54,6 +79,7 @@ function ClipVaultRoot() {
   const storeRef = useRef<MobileClipboardStore | null>(null)
   const engineRef = useRef<MobileSyncEngine | null>(null)
   const controllerRef = useRef<HistorySessionController | null>(null)
+  const transfersControllerRef = useRef<TransfersSessionController | null>(null)
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -67,6 +93,23 @@ function ClipVaultRoot() {
     }
     return storeRef.current
   }, [])
+
+  const drainSharedTransfers = useCallback(async () => {
+    if (!clipVaultNative || !configReadyRef.current) return
+    try {
+      const pending = await clipVaultNative.drainPendingSharedFiles()
+      if (!pending || pending.length === 0) return
+      if (!savedConfigRef.current) {
+        setTab('settings')
+        showToast('收到分享文件，请先配置 WebDAV 同步后再分享发送')
+        return
+      }
+      setTab('transfers')
+      void transfersControllerRef.current?.enqueueUploadUris(pending.map((p) => p.uriString))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '读取系统分享文件失败')
+    }
+  }, [showToast])
 
   const warmThumbnails = useCallback((visibleItems: StoredClip[]) => {
     if (!clipVaultNative) return
@@ -125,21 +168,36 @@ function ClipVaultRoot() {
     [getStore],
   )
 
-  // Strictly one-time startup initialization (never re-runs on keyword or filter changes)
+  // Strictly one-time startup initialization (never re-runs on keyword, filter, or tab changes)
   useEffect(() => {
     const store = getStore()
+    const transfersCtrl = new TransfersSessionController({
+      bridge: clipVaultNative,
+      onStateChange: setTransfersState,
+      onToast: showToast,
+    })
+    transfersControllerRef.current = transfersCtrl
+    void transfersCtrl.loadSoftLimit()
+
     const controller = new HistorySessionController({
       queryItems: (q) => store.queryItems(q),
       countAll: () => store.countAll(),
       loadDeviceAndConfig: async () => {
-        if (!clipVaultNative) return { deviceId: '', config: null }
+        if (!clipVaultNative) {
+          configReadyRef.current = true
+          return { deviceId: '', config: null }
+        }
         const [devId, cfgJson] = await Promise.all([
           clipVaultNative.getDeviceId(),
           clipVaultNative.getSyncConfig(),
         ])
+        const parsed = cfgJson ? (JSON.parse(cfgJson) as MobileSyncConfig) : null
+        savedConfigRef.current = parsed
+        configReadyRef.current = true
+        void drainSharedTransfers()
         return {
           deviceId: devId,
-          config: cfgJson ? (JSON.parse(cfgJson) as MobileSyncConfig) : null,
+          config: parsed,
         }
       },
       createEngine: (cfg) => buildEngine(cfg),
@@ -148,30 +206,57 @@ function ClipVaultRoot() {
         warmThumbnails(next.items)
       },
       onDeviceId: setDeviceId,
-      onConfigLoaded: setSavedConfig,
+      onConfigLoaded: (cfg) => {
+        savedConfigRef.current = cfg
+        setSavedConfig(cfg)
+      },
       onError: (err) => showToast(err instanceof Error ? err.message : '初始化失败'),
     })
     controllerRef.current = controller
     void controller.initializeOnce()
+
+    const progressSub = clipVaultNative?.addListener?.('onTransferProgress', (ev: NativeTransferProgressEvent) => {
+      transfersCtrl.handleProgressEvent(ev)
+    })
+    const pendingShareSub = clipVaultNative?.addListener?.('onPendingSharedFiles', () => {
+      void drainSharedTransfers()
+    })
+
     return () => {
+      progressSub?.remove()
+      pendingShareSub?.remove()
+      transfersCtrl.dispose()
+      if (transfersControllerRef.current === transfersCtrl) {
+        transfersControllerRef.current = null
+      }
       controller.dispose()
       if (controllerRef.current === controller) {
         controllerRef.current = null
       }
     }
-  }, [buildEngine, getStore, showToast, warmThumbnails])
+  }, [buildEngine, drainSharedTransfers, getStore, showToast, warmThumbnails])
 
-  // Re-drain native outbox (Share Sheet / Quick Tile sends) whenever app returns to foreground
+  // Re-drain native outbox and pending shared transfer files whenever app returns to foreground
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && engineRef.current) {
-        void engineRef.current.drainLocalOutbox().then((changed) => {
-          if (changed) controllerRef.current?.refreshCurrent(false)
-        })
+      if (state === 'active') {
+        if (engineRef.current) {
+          void engineRef.current.drainLocalOutbox().then((changed) => {
+            if (changed) controllerRef.current?.refreshCurrent(false)
+          })
+        }
+        void drainSharedTransfers()
       }
     })
     return () => sub.remove()
-  }, [])
+  }, [drainSharedTransfers])
+
+  // Auto-load transfer list the first time user opens the Transfers tab when configured
+  useEffect(() => {
+    if (tab === 'transfers' && savedConfig && !transfersState.hasLoadedOnce && !transfersState.loading) {
+      void transfersControllerRef.current?.refresh(false)
+    }
+  }, [tab, savedConfig, transfersState.hasLoadedOnce, transfersState.loading])
 
   const handleKeywordChange = useCallback((nextKeyword: string) => {
     const ctrl = controllerRef.current
@@ -282,8 +367,6 @@ function ClipVaultRoot() {
     [handleCopyImage, handleCopyText, loadContent, showToast],
   )
 
-  // Atomic native clipboard capture: checks EXTRA_IS_SENSITIVE on the same ClipData
-  // and reads image URIs via bounded streaming (< 10 MiB) without full bitmap PNG inflation.
   const handleSendClipboard = useCallback(async () => {
     if (!clipVaultNative) {
       showToast('原生发送模块不可用')
@@ -329,10 +412,18 @@ function ClipVaultRoot() {
     async (cfg: MobileSyncConfig) => {
       if (!clipVaultNative) throw new Error('原生 Keystore 模块不可用')
       await clipVaultNative.saveSyncConfig(JSON.stringify(cfg))
+      savedConfigRef.current = cfg
       controllerRef.current?.applySavedConfig(cfg)
+      transfersControllerRef.current?.resetForConfigChange(tabRef.current === 'transfers')
     },
     [],
   )
+
+  const handleSaveTransferSoftLimit = useCallback(async (limitBytes: number) => {
+    const ctrl = transfersControllerRef.current
+    if (!ctrl) throw new Error('快传控制器尚未就绪')
+    await ctrl.updateSoftLimit(limitBytes)
+  }, [])
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.surface }]} edges={['top', 'bottom']}>
@@ -362,18 +453,43 @@ function ClipVaultRoot() {
             onToggleTheme={() => setThemeOverride(theme.mode === 'dark' ? 'light' : 'dark')}
             onGoSettings={() => setTab('settings')}
           />
+        ) : tab === 'transfers' ? (
+          <TransfersScreen
+            theme={theme}
+            configured={savedConfig !== null}
+            items={transfersState.items}
+            loading={transfersState.loading}
+            error={transfersState.error}
+            softLimitBytes={transfersState.softLimitBytes}
+            activeOp={transfersState.activeOp}
+            pendingOversize={transfersState.pendingOversize}
+            pendingQueueCount={transfersState.pendingQueueCount}
+            onRefresh={() => void transfersControllerRef.current?.refresh(true)}
+            onPickFiles={() => void transfersControllerRef.current?.pickAndUpload()}
+            onDownload={(item) => void transfersControllerRef.current?.downloadToDownloads(item)}
+            onOpenFile={(item) => void transfersControllerRef.current?.openFile(item)}
+            onDelete={(id) => void transfersControllerRef.current?.deleteTransfer(id)}
+            onCancelActive={() => void transfersControllerRef.current?.cancelActive()}
+            onConfirmOversize={() => void transfersControllerRef.current?.confirmPendingOversize()}
+            onSkipOversize={() => void transfersControllerRef.current?.skipPendingOversize()}
+            onCopySha256={(sha) => void handleCopyText(sha)}
+            onToggleTheme={() => setThemeOverride(theme.mode === 'dark' ? 'light' : 'dark')}
+            onGoSettings={() => setTab('settings')}
+          />
         ) : (
           <SettingsScreen
             theme={theme}
             initialConfig={savedConfig}
             deviceId={deviceId}
+            transferSoftLimitBytes={transfersState.softLimitBytes}
             onTestConnection={handleTestConnection}
             onSaveConfig={handleSaveConfig}
+            onSaveTransferSoftLimit={handleSaveTransferSoftLimit}
           />
         )}
       </View>
 
-      {/* Bottom 2-Tab Navigation */}
+      {/* Bottom 3-Tab Navigation */}
       <View style={[styles.bottomNav, { backgroundColor: theme.surface, borderTopColor: theme.edge }]}>
         <Pressable
           testID="tab-history"
@@ -392,6 +508,25 @@ function ClipVaultRoot() {
           </Text>
         </Pressable>
         <Pressable
+          testID="tab-transfers"
+          accessibilityLabel="tab-transfers"
+          style={styles.navBtn}
+          onPress={() => setTab('transfers')}
+        >
+          <Text style={styles.navIco}>📦</Text>
+          <Text
+            style={[
+              styles.navLabel,
+              {
+                color: tab === 'transfers' ? theme.accent : theme.muted,
+                fontWeight: tab === 'transfers' ? '700' : '500',
+              },
+            ]}
+          >
+            文件快传
+          </Text>
+        </Pressable>
+        <Pressable
           testID="tab-settings"
           accessibilityLabel="tab-settings"
           style={styles.navBtn}
@@ -401,7 +536,10 @@ function ClipVaultRoot() {
           <Text
             style={[
               styles.navLabel,
-              { color: tab === 'settings' ? theme.accent : theme.muted, fontWeight: tab === 'settings' ? '700' : '500' },
+              {
+                color: tab === 'settings' ? theme.accent : theme.muted,
+                fontWeight: tab === 'settings' ? '700' : '500',
+              },
             ]}
           >
             同步设置

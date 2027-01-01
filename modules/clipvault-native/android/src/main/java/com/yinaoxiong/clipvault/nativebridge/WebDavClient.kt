@@ -1,12 +1,17 @@
 package com.yinaoxiong.clipvault.nativebridge
 
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -37,6 +42,7 @@ class WebDavClient(
   private val authHeader: String?
   private val client: OkHttpClient
   private val redirectClient: OkHttpClient
+  private val streamClient: OkHttpClient
 
   init {
     val parsed = endpointRaw.trim().toHttpUrlOrNull()
@@ -63,6 +69,14 @@ class WebDavClient(
       .build()
     client = baseClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
     redirectClient = baseClient.newBuilder().followRedirects(true).followSslRedirects(true).build()
+    streamClient = baseClient.newBuilder()
+      .callTimeout(0, TimeUnit.MILLISECONDS)
+      .connectTimeout(20, TimeUnit.SECONDS)
+      .readTimeout(60, TimeUnit.SECONDS)
+      .writeTimeout(60, TimeUnit.SECONDS)
+      .followRedirects(false)
+      .followSslRedirects(false)
+      .build()
   }
 
   private fun keyParts(key: String, allowEmpty: Boolean = false): List<String> {
@@ -183,6 +197,98 @@ class WebDavClient(
     }
   }
 
+  fun delete(key: String) {
+    val req = newRequest(urlFor(key, directory = false))
+      .delete()
+      .build()
+    client.newCall(req).execute().use { resp ->
+      if (resp.code == 404) return
+      assertOk(resp.code, "WebDAV 删除")
+    }
+  }
+
+  /**
+   * Streaming PUT with exact Content-Length, no total wall-clock cap (60s idle read/write timeout),
+   * and isOneShot() = true so OkHttp never retries a partially consumed input stream.
+   */
+  fun putStream(
+    key: String,
+    contentLength: Long,
+    callHolder: ((Call) -> Unit)? = null,
+    writer: (OutputStream) -> Unit,
+  ) {
+    require(contentLength >= 0L) { "Invalid stream content length" }
+    val body = object : RequestBody() {
+      override fun contentType() = OCTET_MEDIA_TYPE
+      override fun contentLength(): Long = contentLength
+      override fun isOneShot(): Boolean = true
+      override fun writeTo(sink: BufferedSink) {
+        writer(sink.outputStream())
+        sink.flush()
+      }
+    }
+    val req = newRequest(urlFor(key, directory = false))
+      .put(body)
+      .build()
+    val call = streamClient.newCall(req)
+    callHolder?.invoke(call)
+    call.execute().use { resp ->
+      assertOk(resp.code, "WebDAV 流式上传")
+    }
+  }
+
+  /**
+   * Streaming GET with explicit manual redirects (max 5 hops):
+   * - Strips Authorization on cross-origin redirects (scheme, host, or port change)
+   * - Forbids HTTPS -> HTTP downgrade
+   * - Returns false ONLY on explicit HTTP 404; throws on non-2xx.
+   */
+  fun getStream(
+    key: String,
+    callHolder: ((Call) -> Unit)? = null,
+    consumer: (InputStream, Long?) -> Unit,
+  ): Boolean {
+    var currentUrl = urlFor(key, directory = false)
+    var sendAuth = authHeader != null
+    for (hop in 0..MAX_REDIRECTS) {
+      val builder = Request.Builder().url(currentUrl).get()
+      if (sendAuth && authHeader != null) builder.header("Authorization", authHeader)
+      val call = streamClient.newCall(builder.build())
+      callHolder?.invoke(call)
+      call.execute().use { resp ->
+        val code = resp.code
+        if (code in REDIRECT_CODES) {
+          val location = resp.header("Location")?.trim()
+            ?: throw WebDavHttpException(code, "WebDAV 重定向缺少 Location")
+          if (hop >= MAX_REDIRECTS) throw IOException("WebDAV 重定向次数过多")
+          val nextUrl = currentUrl.resolve(location)
+            ?: throw IOException("无效的 WebDAV 重定向地址")
+          if (nextUrl.scheme != "http" && nextUrl.scheme != "https") {
+            throw IOException("不支持的 WebDAV 重定向协议")
+          }
+          if (currentUrl.scheme == "https" && nextUrl.scheme != "https") {
+            throw IOException("禁止从 HTTPS 降级重定向到 HTTP")
+          }
+          val sameOrigin = nextUrl.scheme == currentUrl.scheme &&
+            nextUrl.host.equals(currentUrl.host, ignoreCase = true) &&
+            nextUrl.port == currentUrl.port
+          if (!sameOrigin) sendAuth = false
+          currentUrl = nextUrl
+          return@use
+        }
+        if (code == 404) return false
+        if (code !in 200..299) {
+          throw WebDavHttpException(code, "WebDAV 流式下载失败: HTTP $code")
+        }
+        val body = resp.body ?: throw IOException("WebDAV 响应体为空")
+        val len = body.contentLength().let { if (it >= 0L) it else null }
+        consumer(body.byteStream(), len)
+        return true
+      }
+    }
+    throw IOException("WebDAV 重定向次数过多")
+  }
+
   fun list(prefix: String): List<RemoteObjectMeta> {
     val parts = keyParts(prefix, allowEmpty = true).toMutableList()
     if (!prefix.endsWith("/") && parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
@@ -234,6 +340,8 @@ class WebDavClient(
   companion object {
     private val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
     private val OCTET_MEDIA_TYPE = "application/octet-stream".toMediaType()
+    private const val MAX_REDIRECTS = 5
+    private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     private const val PROPFIND_BODY =
       "<?xml version=\"1.0\" encoding=\"UTF-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop>" +
         "<d:resourcetype/><d:getcontentlength/><d:getetag/><d:getlastmodified/></d:prop></d:propfind>"

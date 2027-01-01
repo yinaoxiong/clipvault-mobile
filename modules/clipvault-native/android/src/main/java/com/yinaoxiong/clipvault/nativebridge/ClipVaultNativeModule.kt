@@ -1,11 +1,30 @@
 package com.yinaoxiong.clipvault.nativebridge
 
+import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicReference
 
 class ClipVaultNativeModule : Module() {
+  private val pendingPickPromise = AtomicReference<Promise?>(null)
+  private val pendingSafSave = AtomicReference<PendingSafSave?>(null)
+
+  private data class PendingSafSave(
+    val sourceFile: File,
+    val fileName: String,
+    val mime: String,
+    val sha256: String,
+    val promise: Promise,
+  )
+
   private fun requireContext(): Context {
     return appContext.reactContext
       ?: throw IllegalStateException("Android application context is unavailable")
@@ -13,8 +32,119 @@ class ClipVaultNativeModule : Module() {
 
   private fun storage(): AndroidKeystoreSyncStorage = AndroidKeystoreSyncStorage(requireContext())
 
+  private fun transferManager(): NativeTransferManager = NativeTransferManager(storage())
+
+  private fun emitTransferProgress(
+    opId: String,
+    direction: String,
+    fileName: String,
+    transferId: String?,
+    transferred: Long,
+    total: Long,
+    status: String,
+    error: String? = null,
+  ) {
+    try {
+      val map = LinkedHashMap<String, Any>()
+      map["opId"] = opId
+      map["direction"] = direction
+      map["fileName"] = fileName
+      if (transferId != null) map["transferId"] = transferId
+      map["transferredBytes"] = transferred.toDouble()
+      map["totalBytes"] = total.toDouble()
+      map["status"] = status
+      if (error != null) map["error"] = error
+      sendEvent("onTransferProgress", map)
+    } catch (_: Exception) {
+      // Ignore event emission errors if JS runtime is detached.
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("ClipVaultNative")
+
+    Events("onTransferProgress", "onPendingSharedFiles")
+
+    OnCreate {
+      PendingTransferShareStore.setListener {
+        try {
+          sendEvent("onPendingSharedFiles", mapOf("ts" to System.currentTimeMillis().toDouble()))
+        } catch (_: Exception) {}
+      }
+      PendingTransferShareStore.captureFromMainActivityIntent(appContext.currentActivity?.intent)
+    }
+
+    OnDestroy {
+      PendingTransferShareStore.setListener(null)
+    }
+
+    OnNewIntent { intent ->
+      PendingTransferShareStore.captureFromMainActivityIntent(intent)
+    }
+
+    OnActivityResult { _, payload ->
+      val requestCode = payload.requestCode
+      val resultCode = payload.resultCode
+      val data = payload.data
+      if (requestCode == REQ_PICK_TRANSFER_FILES) {
+        val promise = pendingPickPromise.getAndSet(null) ?: return@OnActivityResult
+        if (resultCode != Activity.RESULT_OK || data == null) {
+          promise.resolve(emptyList<String>())
+          return@OnActivityResult
+        }
+        val uris = LinkedHashSet<String>()
+        val clip = data.clipData
+        if (clip != null) {
+          for (i in 0 until clip.itemCount) {
+            clip.getItemAt(i)?.uri?.let { uris.add(it.toString()) }
+          }
+        }
+        data.data?.let { uris.add(it.toString()) }
+        promise.resolve(uris.toList())
+        return@OnActivityResult
+      }
+
+      if (requestCode == REQ_CREATE_TRANSFER_DOCUMENT) {
+        val pending = pendingSafSave.getAndSet(null) ?: return@OnActivityResult
+        if (resultCode != Activity.RESULT_OK || data?.data == null) {
+          pending.promise.resolve(
+            mapOf(
+              "savedUriOrPath" to "",
+              "cancelled" to true,
+              "fileName" to pending.fileName,
+              "sha256" to pending.sha256,
+            ),
+          )
+          return@OnActivityResult
+        }
+        val destUri = data.data!!
+        val ctx = appContext.reactContext
+        if (ctx == null) {
+          pending.promise.reject("E_CONTEXT", "Android context unavailable", null)
+          return@OnActivityResult
+        }
+        NativeRuntime.ioExecutor.execute {
+          try {
+            ctx.contentResolver.openOutputStream(destUri)?.use { out ->
+              FileInputStream(pending.sourceFile).use { input ->
+                input.copyTo(out, bufferSize = 64 * 1024)
+              }
+              out.flush()
+            } ?: throw IllegalStateException("无法写入目标文件")
+            pending.promise.resolve(
+              mapOf(
+                "savedUriOrPath" to destUri.toString(),
+                "cancelled" to false,
+                "fileName" to pending.fileName,
+                "sha256" to pending.sha256,
+              ),
+            )
+          } catch (e: Exception) {
+            pending.promise.reject("E_SAVE", e.message ?: "保存失败", e)
+          }
+        }
+      }
+    }
 
     AsyncFunction("deriveVaultKey") { passphrase: String, saltBase64: String ->
       val key = ClipVaultCrypto.deriveVaultKey(passphrase, ClipVaultCrypto.fromBase64(saltBase64))
@@ -84,9 +214,9 @@ class ClipVaultNativeModule : Module() {
       )
       require(cfg.endpoint.isNotBlank()) { "请输入 WebDAV 服务器地址" }
       require(cfg.passphrase.isNotBlank()) { "请输入同步加密主口令" }
-      // Validate endpoint & HTTPS policy eagerly before saving
       WebDavClient(cfg.endpoint, cfg.username, cfg.password)
       val changed = storage().saveSyncConfig(cfg)
+      if (changed) NativeTransferManager.cancel(null)
       mapOf("saved" to true, "credentialsChanged" to changed)
     }
 
@@ -104,6 +234,7 @@ class ClipVaultNativeModule : Module() {
     }
 
     AsyncFunction("clearSyncConfig") {
+      NativeTransferManager.cancel(null)
       storage().clearSyncConfig()
     }
 
@@ -189,6 +320,196 @@ class ClipVaultNativeModule : Module() {
       val cm = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       ClipboardSensitivity.isSensitive(cm?.primaryClipDescription)
     }
+
+    // ================= Encrypted File Transfer (CVF1) =================
+
+    AsyncFunction("getTransferSoftLimitBytes") {
+      storage().getTransferSoftLimitBytes().toDouble()
+    }
+
+    AsyncFunction("setTransferSoftLimitBytes") { limitBytes: Double ->
+      require(limitBytes.isFinite() && limitBytes >= 0.0) { "无效的软上限数值" }
+      storage().setTransferSoftLimitBytes(limitBytes.toLong())
+      true
+    }
+
+    AsyncFunction("listTransfers") { forceSweep: Boolean ->
+      transferManager().listTransfers(forceSweep = forceSweep).map { it.toBridgeMap() }
+    }
+
+    AsyncFunction("pickTransferFiles") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.reject("E_ACTIVITY", "当前界面不可用，无法打开系统文件选择器", null)
+        return@AsyncFunction
+      }
+      if (!pendingPickPromise.compareAndSet(null, promise)) {
+        promise.reject("E_BUSY", "文件选择器正在打开中", null)
+        return@AsyncFunction
+      }
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+      }
+      try {
+        activity.startActivityForResult(intent, REQ_PICK_TRANSFER_FILES)
+      } catch (e: Exception) {
+        pendingPickPromise.set(null)
+        promise.reject("E_PICKER", e.message ?: "无法打开文件选择器", e)
+      }
+    }
+
+    AsyncFunction("uploadTransferUri") { uriString: String, allowOversize: Boolean, opId: String ->
+      val ctx = requireContext()
+      val uri = Uri.parse(uriString)
+      var lastEmitMs = 0L
+      try {
+        val meta = transferManager().uploadContentUri(
+          context = ctx,
+          uri = uri,
+          allowOversize = allowOversize,
+          opId = opId,
+          senderLabel = "Android",
+          onProgress = { done, total ->
+            val now = System.currentTimeMillis()
+            if (done == 0L || done == total || now - lastEmitMs >= 120L) {
+              lastEmitMs = now
+              emitTransferProgress(opId, "upload", uri.lastPathSegment ?: "文件", null, done, total, "running")
+            }
+          },
+        )
+        emitTransferProgress(opId, "upload", meta.name, meta.id, meta.size, meta.size, "completed")
+        mapOf("item" to meta.toBridgeMap())
+      } catch (e: TransferSoftLimitException) {
+        mapOf(
+          "softLimitExceeded" to mapOf(
+            "code" to "TRANSFER_SOFT_LIMIT_EXCEEDED",
+            "uriString" to uriString,
+            "fileName" to e.fileName,
+            "size" to e.fileSize.toDouble(),
+            "limitBytes" to e.limitBytes.toDouble(),
+          ),
+        )
+      } catch (e: Exception) {
+        emitTransferProgress(opId, "upload", uri.lastPathSegment ?: "文件", null, 0L, 0L, "error", e.message)
+        throw e
+      }
+    }
+
+    AsyncFunction("downloadTransferToDownloads") { id: String, opId: String, promise: Promise ->
+      val ctx = requireContext()
+      NativeRuntime.ioExecutor.execute {
+        var lastEmitMs = 0L
+        try {
+          val res = transferManager().downloadToDownloads(
+            context = ctx,
+            id = id,
+            opId = opId,
+            onProgress = { done, total ->
+              val now = System.currentTimeMillis()
+              if (done == 0L || done == total || now - lastEmitMs >= 120L) {
+                lastEmitMs = now
+                emitTransferProgress(opId, "download", id, id, done, total, "running")
+              }
+            },
+          )
+          emitTransferProgress(opId, "download", res.fileName, id, 1L, 1L, "completed")
+          if (res.requiresSafFallback) {
+            val activity = appContext.currentActivity
+            if (activity == null) {
+              promise.reject("E_ACTIVITY", "当前界面不可用，无法打开保存选择器", null)
+              return@execute
+            }
+            val pending = PendingSafSave(
+              sourceFile = File(res.savedUriOrPath),
+              fileName = res.fileName,
+              mime = res.mime,
+              sha256 = res.sha256,
+              promise = promise,
+            )
+            if (!pendingSafSave.compareAndSet(null, pending)) {
+              promise.reject("E_BUSY", "已有保存窗口正在打开", null)
+              return@execute
+            }
+            val createIntent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+              addCategory(Intent.CATEGORY_OPENABLE)
+              type = res.mime.ifBlank { "application/octet-stream" }
+              putExtra(Intent.EXTRA_TITLE, res.fileName)
+            }
+            activity.runOnUiThread {
+              try {
+                activity.startActivityForResult(createIntent, REQ_CREATE_TRANSFER_DOCUMENT)
+              } catch (e: Exception) {
+                pendingSafSave.set(null)
+                promise.reject("E_SAF", e.message ?: "无法打开系统保存对话框", e)
+              }
+            }
+          } else {
+            promise.resolve(
+              mapOf(
+                "savedUriOrPath" to res.savedUriOrPath,
+                "cancelled" to false,
+                "fileName" to res.fileName,
+                "sha256" to res.sha256,
+              ),
+            )
+          }
+        } catch (e: Exception) {
+          emitTransferProgress(opId, "download", id, id, 0L, 0L, "error", e.message)
+          promise.reject("E_DOWNLOAD", e.message ?: "下载失败", e)
+        }
+      }
+    }
+
+    AsyncFunction("openTransferFile") { id: String, opId: String ->
+      val ctx = requireContext()
+      var lastEmitMs = 0L
+      val (file, meta) = transferManager().downloadForOpen(
+        context = ctx,
+        id = id,
+        opId = opId,
+        onProgress = { done, total ->
+          val now = System.currentTimeMillis()
+          if (done == 0L || done == total || now - lastEmitMs >= 120L) {
+            lastEmitMs = now
+            emitTransferProgress(opId, "download", id, id, done, total, "running")
+          }
+        },
+      )
+      emitTransferProgress(opId, "download", meta.name, meta.id, meta.size, meta.size, "completed")
+      val authority = "${ctx.packageName}.transfer.fileprovider"
+      val contentUri = FileProvider.getUriForFile(ctx, authority, file)
+      val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(contentUri, meta.mime.ifBlank { "application/octet-stream" })
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      val chooser = Intent.createChooser(viewIntent, "打开 ${meta.name}").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      ctx.startActivity(chooser)
+      mapOf("opened" to true, "fileName" to meta.name)
+    }
+
+    AsyncFunction("deleteTransfer") { id: String ->
+      transferManager().deleteTransfer(id, requireContext().cacheDir)
+      true
+    }
+
+    AsyncFunction("cancelTransfer") { opId: String? ->
+      NativeTransferManager.cancel(opId)
+      true
+    }
+
+    AsyncFunction("drainPendingSharedFiles") {
+      PendingTransferShareStore.captureFromMainActivityIntent(appContext.currentActivity?.intent)
+      PendingTransferShareStore.drain().map { item ->
+        val map = LinkedHashMap<String, Any>()
+        map["uriString"] = item.uriString
+        if (item.mimeType != null) map["mimeType"] = item.mimeType
+        map
+      }
+    }
   }
 
   private fun outcomeToMap(outcome: SendOutcome): LinkedHashMap<String, Any> {
@@ -203,5 +524,10 @@ class ClipVaultNativeModule : Module() {
     if (outcome.blobPath != null) map["blobPath"] = outcome.blobPath
     map["saltChanged"] = outcome.saltChanged
     return map
+  }
+
+  companion object {
+    private const val REQ_PICK_TRANSFER_FILES = 41021
+    private const val REQ_CREATE_TRANSFER_DOCUMENT = 41022
   }
 }

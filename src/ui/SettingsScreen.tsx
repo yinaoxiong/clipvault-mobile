@@ -16,16 +16,27 @@ interface SettingsScreenProps {
   theme: ThemePalette
   initialConfig: MobileSyncConfig | null
   deviceId: string
+  transferSoftLimitBytes: number
   onTestConnection: (config: MobileSyncConfig) => Promise<{ vaultExists: boolean }>
   onSaveConfig: (config: MobileSyncConfig) => Promise<void>
+  onSaveTransferSoftLimit: (limitBytes: number) => Promise<void>
 }
+
+const SOFT_LIMIT_PRESETS_MB: Array<{ label: string; bytes: number }> = [
+  { label: '30 MB', bytes: 30 * 1024 * 1024 },
+  { label: '100 MB', bytes: 100 * 1024 * 1024 },
+  { label: '500 MB', bytes: 500 * 1024 * 1024 },
+  { label: '不限制', bytes: 0 },
+]
 
 export function SettingsScreen({
   theme,
   initialConfig,
   deviceId,
+  transferSoftLimitBytes,
   onTestConnection,
   onSaveConfig,
+  onSaveTransferSoftLimit,
 }: SettingsScreenProps) {
   const [endpoint, setEndpoint] = useState(initialConfig?.endpoint ?? '')
   const [prefix, setPrefix] = useState(initialConfig !== null ? initialConfig.prefix : 'clipvault')
@@ -36,7 +47,40 @@ export function SettingsScreen({
   const [showPhrase, setShowPhrase] = useState(false)
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [savingLimit, setSavingLimit] = useState(false)
+  const [customLimitMb, setCustomLimitMb] = useState(
+    transferSoftLimitBytes > 0 ? String(Math.round(transferSoftLimitBytes / (1024 * 1024))) : '0',
+  )
+  const [limitNotice, setLimitNotice] = useState<string | null>(null)
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+
+  useEffect(() => {
+    setCustomLimitMb(
+      transferSoftLimitBytes > 0 ? String(Math.round(transferSoftLimitBytes / (1024 * 1024))) : '0',
+    )
+  }, [transferSoftLimitBytes])
+
+  const applySoftLimit = async (bytes: number) => {
+    setSavingLimit(true)
+    setLimitNotice(null)
+    try {
+      await onSaveTransferSoftLimit(bytes)
+      setLimitNotice(bytes === 0 ? '已设为不限制单文件软上限' : `已将单文件软上限更新为 ${Math.round(bytes / (1024 * 1024))} MB`)
+    } catch (err) {
+      setLimitNotice(err instanceof Error ? err.message : '保存软上限失败')
+    } finally {
+      setSavingLimit(false)
+    }
+  }
+
+  const handleApplyCustomLimit = () => {
+    const parsed = Number(customLimitMb.trim())
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 102400) {
+      setLimitNotice('请输入 0–102400 之间的数字（0 表示不限制）')
+      return
+    }
+    void applySoftLimit(Math.round(parsed) * 1024 * 1024)
+  }
 
   useEffect(() => {
     if (!initialConfig) return
@@ -273,6 +317,68 @@ export function SettingsScreen({
           </View>
         </View>
 
+        {/* File Transfer Soft Limit Card */}
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.edge }]}>
+          <Text style={[styles.sectionTitle, { color: theme.ink }]}>文件快传默认软上限</Text>
+          <Text style={[styles.sectionSub, { color: theme.muted }]}>
+            超过软上限时上传前会弹窗提示确认，确认后仍可流式加密发送；填 0 表示不限制。
+          </Text>
+
+          <View style={styles.presetRow}>
+            {SOFT_LIMIT_PRESETS_MB.map((preset) => {
+              const active = transferSoftLimitBytes === preset.bytes
+              return (
+                <Pressable
+                  key={preset.label}
+                  disabled={savingLimit}
+                  style={[
+                    styles.presetChip,
+                    {
+                      backgroundColor: active ? theme.accentSoft : theme.raised,
+                      borderColor: active ? theme.accentBorder : theme.edge,
+                    },
+                  ]}
+                  onPress={() => void applySoftLimit(preset.bytes)}
+                >
+                  <Text
+                    style={{
+                      color: active ? theme.accent : theme.inkSecondary,
+                      fontSize: 12,
+                      fontWeight: active ? '700' : '500',
+                    }}
+                  >
+                    {preset.label}
+                  </Text>
+                </Pressable>
+              )
+            })}
+          </View>
+
+          <View style={styles.customLimitRow}>
+            <TextInput
+              value={customLimitMb}
+              onChangeText={setCustomLimitMb}
+              keyboardType="numeric"
+              placeholder="自定义 MB（0 不限制）"
+              placeholderTextColor={theme.muted}
+              style={[
+                styles.input,
+                { flex: 1, backgroundColor: theme.field, borderColor: theme.edge, color: theme.ink },
+              ]}
+            />
+            <Pressable
+              disabled={savingLimit}
+              style={[styles.applyLimitBtn, { backgroundColor: theme.accent, opacity: savingLimit ? 0.6 : 1 }]}
+              onPress={handleApplyCustomLimit}
+            >
+              <Text style={styles.btnPrimaryText}>应用 MB</Text>
+            </Pressable>
+          </View>
+          {limitNotice ? (
+            <Text style={[styles.infoLine, { color: theme.accent }]}>{limitNotice}</Text>
+          ) : null}
+        </View>
+
         {/* Keystore & Privacy Card */}
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.edge }]}>
           <Text style={[styles.sectionTitle, { color: theme.ink }]}>安全与权限说明</Text>
@@ -280,10 +386,10 @@ export function SettingsScreen({
             • WebDAV 密码与端到端加密主口令经 Android Keystore（AES-256-GCM）硬件保护加密保存，不落明文。
           </Text>
           <Text style={[styles.infoLine, { color: theme.inkSecondary }]}>
-            • 零冗余权限：不申请相机、相册读取、无障碍或悬浮窗权限；保存图片走系统 MediaStore 零权限写入。
+            • 零冗余权限：不申请相机、相册或存储读取权限、无障碍或悬浮窗权限；选文件走系统 SAF，保存文件与图片走系统 MediaStore 零权限写入。
           </Text>
           <Text style={[styles.infoLine, { color: theme.inkSecondary }]}>
-            • 敏感剪贴板内容（含密码管理器标记的条目）自动跳过，永不上传云端。
+            • 敏感剪贴板内容（含密码管理器标记的条目）自动跳过，永不上传云端；文件快传存放在独立 transfers/ 目录，不混入剪贴板历史。
           </Text>
         </View>
 
@@ -366,5 +472,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   btnPrimaryText: { color: '#ffffff', fontSize: 13.5, fontWeight: '700' },
+  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  presetChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  customLimitRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  applyLimitBtn: {
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   infoLine: { fontSize: 12.5, lineHeight: 19 },
 })

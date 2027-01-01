@@ -17,10 +17,19 @@ export function resolveDesktopRepoDir() {
   if (!existsSync(path.join(repoDir, 'src/preload/sync/index.ts'))) {
     throw new Error(`Invalid UTOOLS_CLIPVAULT_DIR (missing src/preload/sync/index.ts): ${repoDir}`)
   }
-  const head = execFileSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-  if (head !== EXPECTED_DESKTOP_COMMIT) {
+  if (!existsSync(path.join(repoDir, 'src/preload/transfer/index.ts'))) {
     throw new Error(
-      `UTOOLS_CLIPVAULT_DIR HEAD mismatch: expected ${EXPECTED_DESKTOP_COMMIT}, got ${head}`,
+      `Invalid UTOOLS_CLIPVAULT_DIR (missing src/preload/transfer/index.ts — desktop file transfer module required): ${repoDir}`,
+    )
+  }
+  try {
+    execFileSync('git', ['-C', repoDir, 'merge-base', '--is-ancestor', EXPECTED_DESKTOP_COMMIT, 'HEAD'], {
+      stdio: 'ignore',
+    })
+  } catch {
+    const head = execFileSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    throw new Error(
+      `UTOOLS_CLIPVAULT_DIR HEAD (${head}) does not descend from required baseline commit ${EXPECTED_DESKTOP_COMMIT}`,
     )
   }
   return repoDir
@@ -34,8 +43,10 @@ export function resolveDesktopRepoDir() {
 export async function loadDesktopModules(repoDir = resolveDesktopRepoDir()) {
   const entry = `
     export * as crypto from ${JSON.stringify(path.join(repoDir, 'src/preload/crypto/index.ts'))};
+    export * as stream from ${JSON.stringify(path.join(repoDir, 'src/preload/crypto/stream.ts'))};
     export * as storage from ${JSON.stringify(path.join(repoDir, 'src/preload/storage/index.ts'))};
     export * as sync from ${JSON.stringify(path.join(repoDir, 'src/preload/sync/index.ts'))};
+    export * as transfer from ${JSON.stringify(path.join(repoDir, 'src/preload/transfer/index.ts'))};
     export * as model from ${JSON.stringify(path.join(repoDir, 'src/preload/storage/model.ts'))};
     export * as shared from ${JSON.stringify(path.join(repoDir, 'src/shared/index.ts'))};
     export * as mock from ${JSON.stringify(path.join(repoDir, 'tests/sync/mock.ts'))};

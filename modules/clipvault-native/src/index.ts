@@ -32,6 +32,57 @@ export interface NativeTestResult {
   keyBase64?: string
 }
 
+export interface NativeTransferItem {
+  id: string
+  version: number
+  layout: string
+  name: string
+  size: number
+  mime: string
+  sha256: string
+  chunkSize: number
+  createdAt: number
+  senderDeviceId: string
+  senderLabel: string
+  unsupportedLayout?: boolean
+}
+
+export interface NativeTransferSoftLimitNotice {
+  code: 'TRANSFER_SOFT_LIMIT_EXCEEDED'
+  uriString: string
+  fileName: string
+  size: number
+  limitBytes: number
+}
+
+export interface NativeTransferUploadResult {
+  item?: NativeTransferItem
+  softLimitExceeded?: NativeTransferSoftLimitNotice
+}
+
+export interface NativeTransferDownloadResult {
+  savedUriOrPath: string
+  cancelled: boolean
+  fileName: string
+  sha256: string
+}
+
+export interface NativeTransferProgressEvent {
+  opId: string
+  direction: 'upload' | 'download'
+  fileName: string
+  transferId?: string
+  transferredBytes: number
+  totalBytes: number
+  status: 'running' | 'completed' | 'cancelled' | 'error'
+  error?: string
+}
+
+export interface NativePendingSharedFile {
+  uriString: string
+  mimeType?: string
+}
+
 export interface ClipVaultNativeBridge {
   deriveVaultKey(passphrase: string, saltBase64: string): Promise<string>
   openVault(passphrase: string, vaultJson: string): Promise<{ keyBase64: string; saltBase64: string }>
@@ -55,6 +106,21 @@ export interface ClipVaultNativeBridge {
   writeLocalBlob(hash: string, plainUtf8: string): Promise<boolean>
   saveImageToGallery(dataUrl: string, fileName: string): Promise<string>
   isClipboardSensitive(): Promise<boolean>
+  // Encrypted file transfer (CVF1)
+  getTransferSoftLimitBytes(): Promise<number>
+  setTransferSoftLimitBytes(limitBytes: number): Promise<boolean>
+  listTransfers(forceSweep: boolean): Promise<NativeTransferItem[]>
+  pickTransferFiles(): Promise<string[]>
+  uploadTransferUri(uriString: string, allowOversize: boolean, opId: string): Promise<NativeTransferUploadResult>
+  downloadTransferToDownloads(id: string, opId: string): Promise<NativeTransferDownloadResult>
+  openTransferFile(id: string, opId: string): Promise<{ opened: boolean; fileName: string }>
+  deleteTransfer(id: string): Promise<boolean>
+  cancelTransfer(opId: string | null): Promise<boolean>
+  drainPendingSharedFiles(): Promise<NativePendingSharedFile[]>
+  addListener?(
+    eventName: 'onTransferProgress' | 'onPendingSharedFiles',
+    listener: (payload: any) => void,
+  ): { remove(): void }
 }
 
 export const clipVaultNative = requireOptionalNativeModule<ClipVaultNativeBridge>('ClipVaultNative')

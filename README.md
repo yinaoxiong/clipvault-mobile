@@ -6,10 +6,11 @@ ClipVault 桌面端（`utools-clipvault`，纯 Manifest v2）的 Android 端轻�
 
 - **端到端加密 WebDAV 同步**：采用与桌面端一致的 `scrypt(16384, 8, 1)` + `AES-256-GCM` + `gzip` + 纯 Manifest v2 协议，详细协议约定见 [docs/protocol-mobile.md](docs/protocol-mobile.md)。
 - **历史查看与按需拉图**：支持浅/深色自动切换、搜索、按全部 / 文本 / 图片 / 收藏筛选、下拉刷新、卡片右侧一键复制、详情抽屉查看与原图按需缓存。
-- **零冗余权限存图**：通过原生 Android `MediaStore` 保存图片到系统相册，不申请相册读取、相机、悬浮窗或无障碍权限（APK 仅含 `INTERNET` 与 `VIBRATE`）。
-- **三种合规前台发送入口**（手机端不做后台常驻监听）：
-  1. App 主界面顶部「发剪贴板」按钮；
-  2. 系统分享菜单选择「发送到 ClipVault」（支持文本和 10 MiB 以内图片，HEIC/HEIF 自动转码）；
+- **独立跨网加密「文件快传」**：在 `<prefix>/transfers/` 独立命名空间内复用同一 `vault.json` 主口令，通过 HKDF-SHA256 做域隔离与一文件一密钥，采用 64 KiB 流式 AES-256-GCM（`CVF1`）与桌面端双向收发文件；支持默认 100 MiB 可调软上限（超限二次确认放行）、按需流式下载到系统下载目录（API 29+ MediaStore / API 24–28 SAF）或受限 FileProvider 用其他应用打开、永不自动过期（仅手动从云端删除），不混入剪贴板历史。
+- **零冗余权限存图与收发文件**：选文件通过系统 SAF，保存图片与文件通过原生 `MediaStore` / SAF 零权限写入，不申请相册或存储读写、相机、悬浮窗、无障碍或前台常驻服务权限（APK 仅含 `INTERNET` 与 `VIBRATE`）。
+- **系统分享智能路由与快捷发送入口**（手机端不做后台常驻监听）：
+  1. App 主界面「发剪贴板」与「文件快传 → + 发文件」；
+  2. 系统分享菜单选择「发送到 ClipVault」：纯文本与 `< 10 MiB` 单张图片走快传剪贴板（HEIC/HEIF 自动转码），多选文件、文档（含 `.txt` 文本文件）与 `≥ 10 MiB` 大图自动转入「文件快传」页流式加密发送；
   3. 系统下拉快捷磁贴「发到 ClipVault」（点击后 0.2s 透明窗获焦读取系统剪贴板并发送，自动跳过带 `EXTRA_IS_SENSITIVE` 标记的敏感剪贴板内容）。
 
 ## 日常开发与测试
@@ -21,7 +22,7 @@ npm run typecheck
 # 仓内自包含单测（含 Golden Vectors + node:sqlite 真实 SQL 事务，无需桌面仓库）
 npm test
 
-# 跨仓桌面端真实互操作测试（需指向干净的只读桌面仓 HEAD 9085b01）
+# 跨仓桌面端真实互操作测试（需指向基于 9085b01 且含快传模块的桌面仓）
 UTOOLS_CLIPVAULT_DIR=<path/to/utools-clipvault> npm run test:desktop-interop
 
 # 从只读桌面仓重新导出 Golden Test Vectors

@@ -4,6 +4,7 @@ const {
   withAndroidManifest,
   withAppBuildGradle,
   withDangerousMod,
+  withMainActivity,
 } = require('@expo/config-plugins')
 
 const FORBIDDEN_PERMISSIONS = [
@@ -26,6 +27,12 @@ const NETWORK_SECURITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
     <domain includeSubdomains="false">127.0.0.1</domain>
   </domain-config>
 </network-security-config>
+`
+
+const TRANSFER_FILE_PATHS_XML = `<?xml version="1.0" encoding="utf-8"?>
+<paths>
+  <cache-path name="transfer_open" path="transfer-open/" />
+</paths>
 `
 
 const QS_TILE_ICON_XML = `<?xml version="1.0" encoding="utf-8"?>
@@ -97,12 +104,12 @@ function withClipVaultManifest(config) {
           {
             action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
             category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
-            data: [{ $: { 'android:mimeType': 'text/plain' } }],
+            data: [{ $: { 'android:mimeType': '*/*' } }],
           },
           {
-            action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
+            action: [{ $: { 'android:name': 'android.intent.action.SEND_MULTIPLE' } }],
             category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
-            data: [{ $: { 'android:mimeType': 'image/*' } }],
+            data: [{ $: { 'android:mimeType': '*/*' } }],
           },
         ],
       },
@@ -119,6 +126,28 @@ function withClipVaultManifest(config) {
           'android:noHistory': 'true',
           'android:theme': '@android:style/Theme.Translucent.NoTitleBar',
         },
+      },
+    )
+
+    app.provider = app.provider || []
+    upsertComponent(
+      app.provider,
+      'com.yinaoxiong.clipvault.nativebridge.ClipVaultTransferFileProvider',
+      {
+        $: {
+          'android:name': 'com.yinaoxiong.clipvault.nativebridge.ClipVaultTransferFileProvider',
+          'android:authorities': '${applicationId}.transfer.fileprovider',
+          'android:exported': 'false',
+          'android:grantUriPermissions': 'true',
+        },
+        'meta-data': [
+          {
+            $: {
+              'android:name': 'android.support.FILE_PROVIDER_PATHS',
+              'android:resource': '@xml/clipvault_transfer_file_paths',
+            },
+          },
+        ],
       },
     )
 
@@ -156,10 +185,68 @@ function withClipVaultAndroidResources(config) {
       fs.mkdirSync(xmlDir, { recursive: true })
       fs.mkdirSync(drawableDir, { recursive: true })
       fs.writeFileSync(path.join(xmlDir, 'network_security_config.xml'), NETWORK_SECURITY_CONFIG_XML, 'utf8')
+      fs.writeFileSync(path.join(xmlDir, 'clipvault_transfer_file_paths.xml'), TRANSFER_FILE_PATHS_XML, 'utf8')
       fs.writeFileSync(path.join(drawableDir, 'ic_qs_clipvault.xml'), QS_TILE_ICON_XML, 'utf8')
       return mod
     },
   ])
+}
+
+/**
+ * Persists MainActivity intent capture hooks across `expo prebuild --clean`:
+ * - Captures ACTION_CLIPVAULT_TRANSFER_SHARE in both `onCreate` and `onNewIntent` (after `setIntent(intent)`)
+ *   into `PendingTransferShareStore`, avoiding ReactActivityDelegateWrapper startup races while
+ *   keeping transient ContentProvider URI read permissions bound to MainActivity.
+ */
+function withClipVaultMainActivity(config) {
+  return withMainActivity(config, (mod) => {
+    let src = mod.modResults.contents
+
+    if (!src.includes('import android.content.Intent')) {
+      src = src.replace(
+        'import android.os.Bundle',
+        'import android.content.Intent\nimport android.os.Bundle',
+      )
+    }
+    if (!src.includes('import com.yinaoxiong.clipvault.nativebridge.PendingTransferShareStore')) {
+      src = src.replace(
+        'import expo.modules.ReactActivityDelegateWrapper',
+        'import com.yinaoxiong.clipvault.nativebridge.PendingTransferShareStore\nimport expo.modules.ReactActivityDelegateWrapper',
+      )
+    }
+
+    const onCreateHook = 'PendingTransferShareStore.captureFromMainActivityIntent(intent)'
+    if (!src.includes(onCreateHook)) {
+      const superOnCreateRe = /(super\.onCreate\([^\n]*\))/
+      if (!superOnCreateRe.test(src)) {
+        throw new Error('withClipVaultMainActivity: failed to find super.onCreate(...) anchor in MainActivity.kt')
+      }
+      src = src.replace(
+        superOnCreateRe,
+        `$1\n    ${onCreateHook}`,
+      )
+    }
+
+    if (!src.includes('override fun onNewIntent(')) {
+      const onNewIntentBlock = [
+        '',
+        '  override fun onNewIntent(intent: Intent) {',
+        '    super.onNewIntent(intent)',
+        '    setIntent(intent)',
+        '    PendingTransferShareStore.captureFromMainActivityIntent(intent)',
+        '  }',
+        '',
+      ].join('\n')
+      const anchor = '  override fun getMainComponentName()'
+      if (!src.includes(anchor)) {
+        throw new Error('withClipVaultMainActivity: failed to find getMainComponentName anchor in MainActivity.kt')
+      }
+      src = src.replace(anchor, `${onNewIntentBlock}\n${anchor}`)
+    }
+
+    mod.modResults.contents = src
+    return mod
+  })
 }
 
 /**
@@ -189,6 +276,7 @@ function withUnsignedReleaseBuild(config) {
 module.exports = function withClipVaultAndroid(config) {
   config = withClipVaultManifest(config)
   config = withClipVaultAndroidResources(config)
+  config = withClipVaultMainActivity(config)
   config = withUnsignedReleaseBuild(config)
   return config
 }
