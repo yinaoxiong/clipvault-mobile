@@ -72,6 +72,7 @@ export class TransfersSessionController {
     pendingQueueCount: 0,
   }
   private sessionGen = 0
+  private listGen = 0
   private disposed = false
   private currentOpId: string | null = null
   private cancelledOpIds = new Set<string>()
@@ -126,6 +127,7 @@ export class TransfersSessionController {
 
   resetForConfigChange(shouldRefresh = false) {
     this.sessionGen += 1
+    this.listGen += 1
     this.currentOpId = null
     this.cancelledOpIds.clear()
     this.uploadQueue = []
@@ -147,13 +149,15 @@ export class TransfersSessionController {
 
   /**
    * Called when NativeTransferManager detects a vault.json salt rotation on the same prefix.
-   * Discards stale items from the previous salt immediately and reloads from the new vault
-   * WITHOUT cancelling an in-flight upload on the already-rotated vault key.
+   * Invalidates any earlier in-flight listTransfers() via listGen, discards stale items immediately,
+   * and reloads from the new vault WITHOUT cancelling an in-flight upload on the new vault key.
    */
   handleVaultSaltChanged() {
     if (this.disposed) return
+    this.listGen += 1
     this.emit({
       items: [],
+      loading: false,
       hasLoadedOnce: false,
       error: null,
     })
@@ -164,10 +168,11 @@ export class TransfersSessionController {
     const bridge = this.deps.bridge
     if (!bridge) return
     const gen = this.sessionGen
+    const reqListGen = ++this.listGen
     this.emit({ loading: true, error: null })
     try {
       const items = await bridge.listTransfers(forceSweep)
-      if (!this.isAlive(gen)) return
+      if (!this.isAlive(gen) || reqListGen !== this.listGen) return
       const sorted = items.slice().sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
       this.emit({
         items: sorted,
@@ -176,7 +181,7 @@ export class TransfersSessionController {
         error: null,
       })
     } catch (err) {
-      if (!this.isAlive(gen)) return
+      if (!this.isAlive(gen) || reqListGen !== this.listGen) return
       const msg = err instanceof Error ? err.message : '加载快传文件列表失败'
       this.emit({ loading: false, hasLoadedOnce: true, error: msg })
       this.deps.onToast?.(msg)
@@ -282,7 +287,10 @@ export class TransfersSessionController {
         return true
       }
       if (res.item) {
-        this.emit({ items: upsertSortedItems(this.state.items, res.item) })
+        // Supersede any earlier in-flight refresh() so a pre-upload directory snapshot
+        // cannot overwrite the newly uploaded item (GPT R2-03).
+        this.listGen += 1
+        this.emit({ items: upsertSortedItems(this.state.items, res.item), loading: false })
         this.deps.onToast?.(`已加密发送：${res.item.name}`)
       }
       return false
@@ -392,7 +400,10 @@ export class TransfersSessionController {
     try {
       await bridge.deleteTransfer(id)
       if (!this.isAlive(gen)) return false
-      this.emit({ items: this.state.items.filter((it) => it.id !== id) })
+      // Supersede any earlier in-flight refresh() so a pre-delete directory snapshot
+      // cannot resurrect the deleted item (GPT R2-03).
+      this.listGen += 1
+      this.emit({ items: this.state.items.filter((it) => it.id !== id), loading: false })
       this.deps.onToast?.('已从云端删除该文件')
       return true
     } catch (err) {
@@ -427,6 +438,7 @@ export class TransfersSessionController {
   dispose() {
     this.disposed = true
     this.sessionGen += 1
+    this.listGen += 1
     this.currentOpId = null
     this.uploadQueue = []
     this.processingQueue = false

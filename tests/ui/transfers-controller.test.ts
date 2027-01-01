@@ -256,4 +256,75 @@ describe('TransfersSessionController (self-contained unit tests)', () => {
     await Promise.resolve()
     expect(ctrl.getState().items.map((i) => i.id)).toEqual([newItem.id])
   })
+
+  it('discards out-of-order stale refresh responses after salt rotation, upload, or delete (GPT R2-03)', async () => {
+    const oldItem = makeItem('66666666666666666666666666666661', 'a.txt', 1000)
+    const rotatedItem = makeItem('66666666666666666666666666666662', 'b.txt', 2000)
+    const uploadedItem = makeItem('66666666666666666666666666666663', 'c.txt', 3000)
+
+    // 1. Out-of-order salt rotation: slow refresh #1 resolves AFTER new refresh #2
+    let resolveList1!: (items: NativeTransferItem[]) => void
+    let resolveList2!: (items: NativeTransferItem[]) => void
+    let listCall = 0
+    const bridge1 = makeMockBridge({
+      listTransfers: vi.fn(
+        () =>
+          new Promise<NativeTransferItem[]>((resolve) => {
+            listCall += 1
+            if (listCall === 1) resolveList1 = resolve
+            else resolveList2 = resolve
+          }),
+      ),
+    })
+    const ctrl1 = new TransfersSessionController({ bridge: bridge1, onStateChange: () => undefined })
+    const r1 = ctrl1.refresh(false)
+    ctrl1.handleVaultSaltChanged()
+    resolveList2([rotatedItem])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(ctrl1.getState().items.map((i) => i.id)).toEqual([rotatedItem.id])
+    expect(ctrl1.getState().loading).toBe(false)
+    // Now stale refresh #1 resolves late — MUST NOT overwrite b.txt with a.txt!
+    resolveList1([oldItem])
+    await r1
+    expect(ctrl1.getState().items.map((i) => i.id)).toEqual([rotatedItem.id])
+    expect(ctrl1.getState().loading).toBe(false)
+
+    // 2. Slow refresh resolves AFTER upload succeeds — MUST NOT remove uploadedItem
+    let resolveSlowUploadList!: (items: NativeTransferItem[]) => void
+    const bridge2 = makeMockBridge({
+      listTransfers: vi.fn(
+        () => new Promise<NativeTransferItem[]>((resolve) => { resolveSlowUploadList = resolve }),
+      ),
+      uploadTransferUri: vi.fn(async () => ({ item: uploadedItem })),
+    })
+    const ctrl2 = new TransfersSessionController({ bridge: bridge2, onStateChange: () => undefined })
+    const slowR2 = ctrl2.refresh(false)
+    await ctrl2.enqueueUploadUris(['content://c'])
+    expect(ctrl2.getState().items.map((i) => i.id)).toEqual([uploadedItem.id])
+    expect(ctrl2.getState().loading).toBe(false)
+    resolveSlowUploadList([oldItem])
+    await slowR2
+    expect(ctrl2.getState().items.map((i) => i.id)).toEqual([uploadedItem.id])
+
+    // 3. Slow refresh resolves AFTER delete succeeds — MUST NOT resurrect deleted item
+    let resolveSlowDelList!: (items: NativeTransferItem[]) => void
+    let delListCall = 0
+    const bridge3 = makeMockBridge({
+      listTransfers: vi.fn(() => {
+        delListCall += 1
+        if (delListCall === 1) return Promise.resolve([oldItem])
+        return new Promise<NativeTransferItem[]>((resolve) => { resolveSlowDelList = resolve })
+      }),
+    })
+    const ctrl3 = new TransfersSessionController({ bridge: bridge3, onStateChange: () => undefined })
+    await ctrl3.refresh(false)
+    const slowR3 = ctrl3.refresh(false)
+    await ctrl3.deleteTransfer(oldItem.id)
+    expect(ctrl3.getState().items).toEqual([])
+    expect(ctrl3.getState().loading).toBe(false)
+    resolveSlowDelList([oldItem])
+    await slowR3
+    expect(ctrl3.getState().items).toEqual([])
+  })
 })
