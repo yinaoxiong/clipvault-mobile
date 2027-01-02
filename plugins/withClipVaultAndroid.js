@@ -129,6 +129,32 @@ function withClipVaultManifest(config) {
       },
     )
 
+    app['activity-alias'] = app['activity-alias'] || []
+    upsertComponent(
+      app['activity-alias'],
+      'com.yinaoxiong.clipvault.nativebridge.AsrInboxShareActivity',
+      {
+        $: {
+          'android:name': 'com.yinaoxiong.clipvault.nativebridge.AsrInboxShareActivity',
+          'android:targetActivity': 'com.yinaoxiong.clipvault.nativebridge.ShareReceiverActivity',
+          'android:label': '发去转写 (ClipVault)',
+          'android:exported': 'true',
+        },
+        'intent-filter': [
+          {
+            action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
+            category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+            data: [{ $: { 'android:mimeType': 'audio/*' } }, { $: { 'android:mimeType': '*/*' } }],
+          },
+          {
+            action: [{ $: { 'android:name': 'android.intent.action.SEND_MULTIPLE' } }],
+            category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
+            data: [{ $: { 'android:mimeType': 'audio/*' } }, { $: { 'android:mimeType': '*/*' } }],
+          },
+        ],
+      },
+    )
+
     app.provider = app.provider || []
     upsertComponent(
       app.provider,

@@ -19,6 +19,57 @@ import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class TransferAsrHint(
+  val title: String? = null,
+  val participants: List<String>? = null,
+  val speakers: Int? = null,
+) {
+  fun normalized(): TransferAsrHint? {
+    val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() }
+    if (cleanTitle != null && cleanTitle.length > 200) {
+      throw IllegalArgumentException("ASR hint title exceeds 200 characters")
+    }
+    val cleanParticipants = participants
+      ?.map { it.trim() }
+      ?.filter { it.isNotEmpty() }
+      ?.takeIf { it.isNotEmpty() }
+    if (cleanParticipants != null) {
+      if (cleanParticipants.size > 20 || cleanParticipants.any { it.length > 64 }) {
+        throw IllegalArgumentException("Invalid ASR hint participants")
+      }
+    }
+    val cleanSpeakers = speakers?.takeIf { it > 0 }
+    if (cleanSpeakers != null && cleanSpeakers !in 1..16) {
+      throw IllegalArgumentException("ASR hint speakers must be 1..16")
+    }
+    if (cleanTitle == null && cleanParticipants == null && cleanSpeakers == null) return null
+    return TransferAsrHint(
+      title = cleanTitle,
+      participants = cleanParticipants,
+      speakers = cleanSpeakers,
+    )
+  }
+
+  fun toJsonObj(): JsonVal.Obj? {
+    val clean = normalized() ?: return null
+    val pairs = ArrayList<Pair<String, JsonVal>>()
+    clean.title?.let { pairs.add("title" to CanonicalJson.str(it)) }
+    clean.participants?.let { list ->
+      pairs.add("participants" to CanonicalJson.arr(list.map { CanonicalJson.str(it) }))
+    }
+    clean.speakers?.let { pairs.add("speakers" to CanonicalJson.num(it)) }
+    return CanonicalJson.obj(*pairs.toTypedArray())
+  }
+
+  fun toBridgeMap(): Map<String, Any> {
+    val map = LinkedHashMap<String, Any>()
+    title?.let { map["title"] = it }
+    participants?.let { map["participants"] = it }
+    speakers?.let { map["speakers"] = it }
+    return map
+  }
+}
+
 data class TransferItemMeta(
   val id: String,
   val version: Int = 1,
@@ -31,21 +82,25 @@ data class TransferItemMeta(
   val createdAt: Long,
   val senderDeviceId: String,
   val senderLabel: String,
+  val asrHint: TransferAsrHint? = null,
   val unsupportedLayout: Boolean = false,
 ) {
-  fun toJsonObj(): JsonVal.Obj = CanonicalJson.obj(
-    "version" to CanonicalJson.num(version),
-    "layout" to CanonicalJson.str(layout),
-    "id" to CanonicalJson.str(id),
-    "name" to CanonicalJson.str(name),
-    "size" to CanonicalJson.num(size),
-    "mime" to CanonicalJson.str(mime),
-    "sha256" to CanonicalJson.str(sha256),
-    "chunkSize" to CanonicalJson.num(chunkSize),
-    "createdAt" to CanonicalJson.num(createdAt),
-    "senderDeviceId" to CanonicalJson.str(senderDeviceId),
-    "senderLabel" to CanonicalJson.str(senderLabel),
-  )
+  fun toJsonObj(): JsonVal.Obj {
+    val pairs = ArrayList<Pair<String, JsonVal>>(12)
+    pairs.add("version" to CanonicalJson.num(version))
+    pairs.add("layout" to CanonicalJson.str(layout))
+    pairs.add("id" to CanonicalJson.str(id))
+    pairs.add("name" to CanonicalJson.str(name))
+    pairs.add("size" to CanonicalJson.num(size))
+    pairs.add("mime" to CanonicalJson.str(mime))
+    pairs.add("sha256" to CanonicalJson.str(sha256))
+    pairs.add("chunkSize" to CanonicalJson.num(chunkSize))
+    pairs.add("createdAt" to CanonicalJson.num(createdAt))
+    pairs.add("senderDeviceId" to CanonicalJson.str(senderDeviceId))
+    pairs.add("senderLabel" to CanonicalJson.str(senderLabel))
+    asrHint?.toJsonObj()?.let { pairs.add("asrHint" to it) }
+    return CanonicalJson.obj(*pairs.toTypedArray())
+  }
 
   fun toBridgeMap(): Map<String, Any> {
     val map = LinkedHashMap<String, Any>()
@@ -60,6 +115,7 @@ data class TransferItemMeta(
     map["createdAt"] = createdAt.toDouble()
     map["senderDeviceId"] = senderDeviceId
     map["senderLabel"] = senderLabel
+    asrHint?.let { map["asrHint"] = it.toBridgeMap() }
     map["unsupportedLayout"] = unsupportedLayout
     return map
   }
@@ -101,12 +157,35 @@ class NativeTransferManager(
   private val onVaultSaltRotated: (() -> Unit)? = null,
 ) {
   companion object {
+    const val DEFAULT_NAMESPACE = "transfers"
+    const val ASR_INBOX_NAMESPACE = "inbox/asr"
     const val ORPHAN_GRACE_MS = 24L * 60L * 60L * 1000L
     const val ORPHAN_SWEEP_INTERVAL_MS = 10L * 60L * 1000L
     private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
 
     private val activeOps = ConcurrentHashMap<String, ActiveTransferOp>()
     private val lastSweepByScope = ConcurrentHashMap<String, Long>()
+
+    fun normalizeNamespace(raw: String?): String {
+      val trimmed = (raw ?: DEFAULT_NAMESPACE).trim().trim('/')
+      return when (trimmed) {
+        "", DEFAULT_NAMESPACE -> DEFAULT_NAMESPACE
+        ASR_INBOX_NAMESPACE -> ASR_INBOX_NAMESPACE
+        else -> throw IllegalArgumentException("Unsupported transfer namespace: $raw")
+      }
+    }
+
+    fun parseAsrHintJson(rawJson: String?): TransferAsrHint? {
+      val trimmed = rawJson?.trim() ?: return null
+      if (trimmed.isEmpty()) return null
+      val obj = CanonicalJson.parseObject(trimmed)
+      val title = obj.str("title")
+      val participants = obj.arr("participants")?.items?.map {
+        (it as? JsonVal.Str)?.value ?: throw IllegalArgumentException("Invalid ASR hint participants item")
+      }
+      val speakers = obj.long("speakers")?.toInt()
+      return TransferAsrHint(title = title, participants = participants, speakers = speakers).normalized()
+    }
 
     fun cancel(opId: String? = null) {
       if (!opId.isNullOrBlank()) {
@@ -199,14 +278,16 @@ class NativeTransferManager(
       ?: throw IllegalStateException("请先在「同步设置」中配置 WebDAV 服务器和同步口令")
   }
 
-  private fun metaPath(prefix: String, id: String): String {
+  private fun metaPath(prefix: String, id: String, namespace: String = DEFAULT_NAMESPACE): String {
     TransferCrypto.assertTransferId(id)
-    return ClipVaultCrypto.joinRemotePath(prefix, "transfers/items/$id.meta.enc")
+    val ns = normalizeNamespace(namespace)
+    return ClipVaultCrypto.joinRemotePath(prefix, "$ns/items/$id.meta.enc")
   }
 
-  private fun dataPath(prefix: String, id: String): String {
+  private fun dataPath(prefix: String, id: String, namespace: String = DEFAULT_NAMESPACE): String {
     TransferCrypto.assertTransferId(id)
-    return ClipVaultCrypto.joinRemotePath(prefix, "transfers/data/$id.bin.enc")
+    val ns = normalizeNamespace(namespace)
+    return ClipVaultCrypto.joinRemotePath(prefix, "$ns/data/$id.bin.enc")
   }
 
   private fun resolveVaultKey(
@@ -251,8 +332,8 @@ class NativeTransferManager(
 
     if (!allowCreateIfEmpty) return null
 
-    // Only initialize vault.json on a genuinely empty remote prefix (check all 4 directories).
-    for (dir in listOf("manifests/", "snapshots/", "events/", "transfers/")) {
+    // Only initialize vault.json on a genuinely empty remote prefix (check all 6 directories).
+    for (dir in listOf("manifests/", "snapshots/", "events/", "transfers/", "inbox/", "blobs/")) {
       if (webdav.list(ClipVaultCrypto.joinRemotePath(cfg.prefix, dir)).isNotEmpty()) {
         throw IOException("云端目录已有数据但缺少 vault.json，请先在电脑端检查同步目录")
       }
@@ -333,6 +414,22 @@ class NativeTransferManager(
       throw IllegalArgumentException("Invalid transfer chunkSize")
     }
 
+    val hintRaw = obj.obj("asrHint")
+    val asrHint = if (hintRaw != null) {
+      val hintTitle = hintRaw.str("title")
+      val hintParticipants = hintRaw.arr("participants")?.items?.map {
+        (it as? JsonVal.Str)?.value ?: throw IllegalArgumentException("Invalid asrHint participant")
+      }
+      val hintSpeakers = hintRaw.long("speakers")?.toInt()
+      TransferAsrHint(
+        title = hintTitle,
+        participants = hintParticipants,
+        speakers = hintSpeakers,
+      ).normalized()
+    } else {
+      null
+    }
+
     return TransferItemMeta(
       id = id,
       version = 1,
@@ -345,16 +442,18 @@ class NativeTransferManager(
       createdAt = createdAt,
       senderDeviceId = senderDeviceId,
       senderLabel = senderLabel,
+      asrHint = asrHint,
       unsupportedLayout = layout != "single",
     )
   }
 
-  fun listTransfers(forceSweep: Boolean = false): List<TransferItemMeta> {
+  fun listTransfers(forceSweep: Boolean = false, namespace: String = DEFAULT_NAMESPACE): List<TransferItemMeta> {
+    val ns = normalizeNamespace(namespace)
     val cfg = requireConfig()
     val webdav = clientFactory(cfg)
     val resolvedVault = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false) ?: return emptyList()
     val metaKey = TransferCrypto.deriveTransferMetaKey(resolvedVault.key)
-    val itemsPrefix = ClipVaultCrypto.joinRemotePath(cfg.prefix, "transfers/items/")
+    val itemsPrefix = ClipVaultCrypto.joinRemotePath(cfg.prefix, "$ns/items/")
     val objects = webdav.list(itemsPrefix)
 
     val knownIds = HashSet<String>()
@@ -380,12 +479,12 @@ class NativeTransferManager(
     items.sortWith(compareByDescending<TransferItemMeta> { it.createdAt }.thenBy { it.id })
 
     val nowMs = clock()
-    val scopeId = cfg.keyScopeId()
+    val scopeId = "${cfg.keyScopeId()}|$ns"
     val prevSweep = lastSweepByScope[scopeId] ?: 0L
     if (forceSweep || nowMs - prevSweep >= orphanSweepIntervalMs) {
       lastSweepByScope[scopeId] = nowMs
       try {
-        sweepOrphanDataObjects(cfg.prefix, webdav, knownIds, nowMs)
+        sweepOrphanDataObjects(cfg.prefix, webdav, knownIds, nowMs, ns)
       } catch (_: Exception) {
         // Best-effort sweep only.
       }
@@ -398,8 +497,10 @@ class NativeTransferManager(
     webdav: WebDavClient,
     knownIds: Set<String>,
     nowMs: Long,
+    namespace: String = DEFAULT_NAMESPACE,
   ): Int {
-    val dataPrefix = ClipVaultCrypto.joinRemotePath(prefix, "transfers/data/")
+    val ns = normalizeNamespace(namespace)
+    val dataPrefix = ClipVaultCrypto.joinRemotePath(prefix, "$ns/data/")
     val objects = webdav.list(dataPrefix)
     var swept = 0
     for (obj in objects) {
@@ -414,7 +515,7 @@ class NativeTransferManager(
         // Direct meta confirmation before deleting data: only delete on explicit HTTP 404 (null).
         // If WebDAV PROPFIND skipped the entry due to a partial 207 propstat error (503/etc.),
         // direct GET either returns bytes (exists) or throws (transient error) -> NEVER delete.
-        val existingMeta = webdav.get(metaPath(prefix, id))
+        val existingMeta = webdav.get(metaPath(prefix, id, ns))
         if (existingMeta != null) continue
         webdav.delete(obj.key)
         swept++
@@ -425,13 +526,14 @@ class NativeTransferManager(
     return swept
   }
 
-  fun getTransferMeta(id: String): TransferItemMeta? {
+  fun getTransferMeta(id: String, namespace: String = DEFAULT_NAMESPACE): TransferItemMeta? {
     TransferCrypto.assertTransferId(id)
+    val ns = normalizeNamespace(namespace)
     val cfg = requireConfig()
     val webdav = clientFactory(cfg)
     val resolvedVault = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false) ?: return null
     val metaKey = TransferCrypto.deriveTransferMetaKey(resolvedVault.key)
-    val path = metaPath(cfg.prefix, id)
+    val path = metaPath(cfg.prefix, id, ns)
     val raw = webdav.get(path) ?: return null
     if (raw.size > TransferCrypto.META_MAX_BYTES) {
       throw IOException("Transfer metadata exceeds maximum allowed size")
@@ -451,9 +553,13 @@ class NativeTransferManager(
     transferId: String = TransferCrypto.randomTransferId(),
     fileSalt: ByteArray = TransferCrypto.randomSalt16(),
     chunkSize: Int = TransferCrypto.DEFAULT_CHUNK_SIZE,
+    namespace: String = DEFAULT_NAMESPACE,
+    asrHint: TransferAsrHint? = null,
     onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): TransferItemMeta {
     require(plaintextSize >= 0L) { "文件大小无效" }
+    val ns = normalizeNamespace(namespace)
+    val normalizedHint = asrHint?.normalized()
     val safeName = TransferCrypto.sanitizeFileName(displayName)
     val softLimit = storage.getTransferSoftLimitBytes()
     if (softLimit > 0L && plaintextSize > softLimit && !allowOversize) {
@@ -467,8 +573,8 @@ class NativeTransferManager(
       checkCancelled(op, "已取消上传")
       val cfg = requireConfig()
       val webdav = clientFactory(cfg)
-      val dataKey = dataPath(cfg.prefix, transferId)
-      val metaKeyPath = metaPath(cfg.prefix, transferId)
+      val dataKey = dataPath(cfg.prefix, transferId, ns)
+      val metaKeyPath = metaPath(cfg.prefix, transferId, ns)
       val expectedEncrypted = TransferCrypto.encryptedStreamLength(plaintextSize, chunkSize)
 
       var dataPutStarted = false
@@ -480,9 +586,9 @@ class NativeTransferManager(
         val metaKey = TransferCrypto.deriveTransferMetaKey(resolvedVault.key)
 
         val verifiedDirs = HashSet<String>()
-        webdav.ensureDir(ClipVaultCrypto.joinRemotePath(cfg.prefix, "transfers/data"), verifiedDirs)
+        webdav.ensureDir(ClipVaultCrypto.joinRemotePath(cfg.prefix, "$ns/data"), verifiedDirs)
         checkCancelled(op, "已取消上传")
-        webdav.ensureDir(ClipVaultCrypto.joinRemotePath(cfg.prefix, "transfers/items"), verifiedDirs)
+        webdav.ensureDir(ClipVaultCrypto.joinRemotePath(cfg.prefix, "$ns/items"), verifiedDirs)
         checkCancelled(op, "已取消上传")
 
         onProgress?.invoke(safeName, 0L, plaintextSize)
@@ -524,6 +630,7 @@ class NativeTransferManager(
           createdAt = clock(),
           senderDeviceId = storage.getDeviceId(),
           senderLabel = senderLabel,
+          asrHint = normalizedHint,
         )
         val metaPlain = CanonicalJson.encodeUtf8(meta.toJsonObj())
         if (metaPlain.size > TransferCrypto.META_MAX_BYTES) {
@@ -554,8 +661,11 @@ class NativeTransferManager(
     allowOversize: Boolean = false,
     opId: String = "up-" + TransferCrypto.randomTransferId().take(8),
     senderLabel: String = "Android",
+    namespace: String = DEFAULT_NAMESPACE,
+    asrHint: TransferAsrHint? = null,
     onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): TransferItemMeta {
+    val ns = normalizeNamespace(namespace)
     return withRegisteredOp(opId) { op ->
       checkCancelled(op, "已取消上传")
       val resolver = context.applicationContext.contentResolver
@@ -596,6 +706,8 @@ class NativeTransferManager(
           allowOversize = allowOversize,
           opId = opId,
           senderLabel = senderLabel,
+          namespace = ns,
+          asrHint = asrHint,
           onProgress = onProgress,
         )
       }
@@ -632,6 +744,8 @@ class NativeTransferManager(
           allowOversize = allowOversize,
           opId = opId,
           senderLabel = senderLabel,
+          namespace = ns,
+          asrHint = asrHint,
           onProgress = onProgress,
         )
       } finally {
@@ -644,13 +758,15 @@ class NativeTransferManager(
     itemOrId: Any,
     destFile: File,
     opId: String = "dl-" + TransferCrypto.randomTransferId().take(8),
+    namespace: String = DEFAULT_NAMESPACE,
     onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): TransferItemMeta {
+    val ns = normalizeNamespace(namespace)
     return withRegisteredOp(opId) { op ->
       checkCancelled(op, "已取消下载")
       val item = when (itemOrId) {
         is TransferItemMeta -> itemOrId
-        is String -> getTransferMeta(itemOrId) ?: throw IOException("云端找不到该文件记录，可能已被删除")
+        is String -> getTransferMeta(itemOrId, ns) ?: throw IOException("云端找不到该文件记录，可能已被删除")
         else -> throw IllegalArgumentException("Expected TransferItemMeta or transferId")
       }
       checkCancelled(op, "已取消下载")
@@ -663,7 +779,7 @@ class NativeTransferManager(
       val resolvedVault = resolveVaultKey(cfg, webdav, allowCreateIfEmpty = false)
         ?: throw IOException("云端未找到 vault.json")
       checkCancelled(op, "已取消下载")
-      val dataKey = dataPath(cfg.prefix, item.id)
+      val dataKey = dataPath(cfg.prefix, item.id, ns)
       val expectedEncrypted = TransferCrypto.encryptedStreamLength(item.size, item.chunkSize)
 
       destFile.parentFile?.mkdirs()
@@ -718,18 +834,20 @@ class NativeTransferManager(
     context: Context,
     id: String,
     opId: String = "dl-" + TransferCrypto.randomTransferId().take(8),
+    namespace: String = DEFAULT_NAMESPACE,
     onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): TransferDownloadResult {
+    val ns = normalizeNamespace(namespace)
     return withRegisteredOp(opId) { op ->
       checkCancelled(op, "已取消下载")
       val stagingDir = File(context.applicationContext.cacheDir, "transfer-staging").apply { mkdirs() }
-      val item = getTransferMeta(id) ?: throw IOException("云端找不到该文件记录，可能已被删除")
+      val item = getTransferMeta(id, ns) ?: throw IOException("云端找不到该文件记录，可能已被删除")
       checkCancelled(op, "已取消下载")
       val safeName = TransferCrypto.sanitizeFileName(item.name)
       val stagedFile = File(stagingDir, "save-${TransferCrypto.randomTransferId().take(12)}.tmp")
       var handedOffToSaf = false
       try {
-        downloadToFile(item, stagedFile, opId, onProgress)
+        downloadToFile(item, stagedFile, opId, ns, onProgress)
         checkCancelled(op, "已取消下载")
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -790,15 +908,17 @@ class NativeTransferManager(
     context: Context,
     id: String,
     opId: String = "open-" + TransferCrypto.randomTransferId().take(8),
+    namespace: String = DEFAULT_NAMESPACE,
     onProgress: ((fileName: String, transferred: Long, total: Long) -> Unit)? = null,
   ): Pair<File, TransferItemMeta> {
+    val ns = normalizeNamespace(namespace)
     return withRegisteredOp(opId) { op ->
       checkCancelled(op, "已取消下载")
-      val item = getTransferMeta(id) ?: throw IOException("云端找不到该文件记录，可能已被删除")
+      val item = getTransferMeta(id, ns) ?: throw IOException("云端找不到该文件记录，可能已被删除")
       checkCancelled(op, "已取消下载")
       val openDir = File(context.applicationContext.cacheDir, "transfer-open/$id").apply { mkdirs() }
       val target = File(openDir, TransferCrypto.sanitizeFileName(item.name))
-      downloadToFile(item, target, opId, onProgress)
+      downloadToFile(item, target, opId, ns, onProgress)
       checkCancelled(op, "已取消下载")
       pruneOpenCache(File(context.applicationContext.cacheDir, "transfer-open"), keepId = id)
       target to item
@@ -823,13 +943,14 @@ class NativeTransferManager(
     }
   }
 
-  fun deleteTransfer(id: String, cacheRoot: File? = null) {
+  fun deleteTransfer(id: String, cacheRoot: File? = null, namespace: String = DEFAULT_NAMESPACE) {
     TransferCrypto.assertTransferId(id)
+    val ns = normalizeNamespace(namespace)
     val cfg = requireConfig()
     val webdav = clientFactory(cfg)
     // Strictly delete metadata BEFORE data so peers never observe a broken item.
-    webdav.delete(metaPath(cfg.prefix, id))
-    webdav.delete(dataPath(cfg.prefix, id))
+    webdav.delete(metaPath(cfg.prefix, id, ns))
+    webdav.delete(dataPath(cfg.prefix, id, ns))
     if (cacheRoot != null) {
       File(cacheRoot, "transfer-open/$id").deleteRecursively()
     }

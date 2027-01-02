@@ -15,20 +15,28 @@ const kotlinTransferInteropDir = path.resolve(
 )
 const desktopTransferFixturesDir = path.join(repoRoot, 'fixtures', 'transfer-v1')
 
+interface TransferExportCase {
+  label: string
+  namespace?: 'transfers' | 'inbox/asr'
+  id: string
+  name: string
+  size: number
+  mime: string
+  sha256: string
+  chunkSize: number
+  asrHint?: {
+    title?: string
+    participants?: string[]
+    speakers?: number
+  }
+}
+
 interface TransferExportManifest {
   version: number
   passphrase: string
   prefix: string
   remoteFiles: string[]
-  cases: Array<{
-    label: string
-    id: string
-    name: string
-    size: number
-    mime: string
-    sha256: string
-    chunkSize: number
-  }>
+  cases: TransferExportCase[]
 }
 
 function sha256FileBytes(filePath: string): string {
@@ -36,7 +44,7 @@ function sha256FileBytes(filePath: string): string {
 }
 
 describe('Cross-repo CVF1 File Transfer bidirectional interoperability (Android Kotlin <-> Desktop Node)', () => {
-  it('desktop real TransferManager decrypts and verifies all Kotlin NativeTransferManager CVF1 uploads byte-for-byte', async () => {
+  it('desktop real TransferManager decrypts and verifies all Kotlin NativeTransferManager CVF1 uploads across transfers & inbox/asr', async () => {
     const manifestPath = path.join(kotlinTransferInteropDir, 'manifest.json')
     if (!existsSync(manifestPath)) {
       throw new Error(
@@ -45,7 +53,7 @@ describe('Cross-repo CVF1 File Transfer bidirectional interoperability (Android 
     }
 
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as TransferExportManifest
-    expect(manifest.cases.length).toBeGreaterThanOrEqual(5)
+    expect(manifest.cases.length).toBeGreaterThanOrEqual(7)
 
     const desktopDir = resolveDesktopRepoDir()
     const desktop = await loadDesktopModules(desktopDir)
@@ -69,54 +77,93 @@ describe('Cross-repo CVF1 File Transfer bidirectional interoperability (Android 
         await seeder.put(remoteKey, raw)
       }
 
-      const manager = new TransferManager({
-        config: {
-          enabled: true,
-          remote: remote.config,
-          prefix: manifest.prefix,
-          imageLimitBytes: 10 * 1024 * 1024,
-          passphrase: manifest.passphrase,
-        },
-        cacheDir: path.join(tmpDir, 'transfer-cache'),
-        deviceId: 'desktop-interop-receiver',
-        senderLabel: 'Desktop Interop',
-      })
+      const transferCases = manifest.cases.filter((c) => (c.namespace ?? 'transfers') === 'transfers')
+      const asrCases = manifest.cases.filter((c) => c.namespace === 'inbox/asr')
+      expect(transferCases.length).toBeGreaterThanOrEqual(5)
+      expect(asrCases.length).toBeGreaterThanOrEqual(2)
 
-      const listed = await manager.listTransfers({ forceSweep: false })
-      expect(listed).toHaveLength(manifest.cases.length)
+      const makeManager = (namespace: 'transfers' | 'inbox/asr') =>
+        new TransferManager({
+          config: {
+            enabled: true,
+            remote: remote.config,
+            prefix: manifest.prefix,
+            imageLimitBytes: 10 * 1024 * 1024,
+            passphrase: manifest.passphrase,
+          },
+          namespace,
+          cacheDir: path.join(tmpDir, `transfer-cache-${namespace.replace('/', '_')}`),
+          deviceId: 'desktop-interop-receiver',
+          senderLabel: 'Desktop Interop',
+        })
 
-      for (const c of manifest.cases) {
-        const item = listed.find((it: { id: string }) => it.id === c.id)
-        expect(item, `Missing Kotlin-uploaded transfer ${c.label} (${c.id})`).toBeTruthy()
-        expect(item.name).toBe(c.name)
-        expect(item.size).toBe(c.size)
-        expect(item.sha256).toBe(c.sha256)
-        expect(item.chunkSize).toBe(c.chunkSize)
-        expect(item.layout).toBe('single')
-        expect(item.unsupportedLayout).toBeUndefined()
+      const transferMgr = makeManager('transfers')
+      const asrMgr = makeManager('inbox/asr')
 
-        const destPath = path.join(tmpDir, `out-${c.label}-${c.id}.bin`)
-        const downloaded = await manager.downloadToFile(item, destPath)
-        expect(downloaded.sha256).toBe(c.sha256)
-        expect(statSync(destPath).size).toBe(c.size)
-        expect(sha256FileBytes(destPath)).toBe(c.sha256)
+      const listedTransfers = await transferMgr.listTransfers({ forceSweep: false })
+      const listedAsr = await asrMgr.listTransfers({ forceSweep: false })
+      expect(listedTransfers).toHaveLength(transferCases.length)
+      expect(listedAsr).toHaveLength(asrCases.length)
+
+      const verifyNamespace = async (mgr: any, listed: any[], cases: TransferExportCase[]) => {
+        for (const c of cases) {
+          const item = listed.find((it: { id: string }) => it.id === c.id)
+          expect(item, `Missing Kotlin-uploaded transfer ${c.label} (${c.id})`).toBeTruthy()
+          expect(item.name).toBe(c.name)
+          expect(item.size).toBe(c.size)
+          expect(item.sha256).toBe(c.sha256)
+          expect(item.chunkSize).toBe(c.chunkSize)
+          expect(item.layout).toBe('single')
+          expect(item.unsupportedLayout).toBeUndefined()
+          if (c.asrHint) {
+            expect(item.asrHint).toEqual(c.asrHint)
+          } else {
+            expect(item.asrHint).toBeUndefined()
+          }
+
+          const destPath = path.join(tmpDir, `out-${c.label}-${c.id}.bin`)
+          const downloaded = await mgr.downloadToFile(item, destPath)
+          expect(downloaded.sha256).toBe(c.sha256)
+          expect(statSync(destPath).size).toBe(c.size)
+          expect(sha256FileBytes(destPath)).toBe(c.sha256)
+        }
       }
 
+      await verifyNamespace(transferMgr, listedTransfers, transferCases)
+      await verifyNamespace(asrMgr, listedAsr, asrCases)
+
       // Verify desktop manual delete cleans Kotlin-uploaded transfer cleanly without affecting local saved files
-      const delTarget = manifest.cases[0]
-      await manager.deleteTransfer(delTarget.id)
-      const afterDelete = await manager.listTransfers({ forceSweep: false })
-      expect(afterDelete).toHaveLength(manifest.cases.length - 1)
+      const delTarget = transferCases[0]
+      await transferMgr.deleteTransfer(delTarget.id)
+      const afterDelete = await transferMgr.listTransfers({ forceSweep: false })
+      expect(afterDelete).toHaveLength(transferCases.length - 1)
       expect(afterDelete.some((it: { id: string }) => it.id === delTarget.id)).toBe(false)
 
-      manager.dispose()
+      // Cross-namespace AAD rejection: copy Kotlin inbox/asr item into transfers/ and verify desktop rejects it
+      const sampleAsr = asrCases[0]
+      const rawAsrMeta = readFileSync(
+        path.join(kotlinTransferInteropDir, 'remote', `${manifest.prefix}/inbox/asr/items/${sampleAsr.id}.meta.enc`),
+      )
+      const rawAsrData = readFileSync(
+        path.join(kotlinTransferInteropDir, 'remote', `${manifest.prefix}/inbox/asr/data/${sampleAsr.id}.bin.enc`),
+      )
+      await seeder.put(`${manifest.prefix}/transfers/items/${sampleAsr.id}.meta.enc`, rawAsrMeta)
+      await seeder.put(`${manifest.prefix}/transfers/data/${sampleAsr.id}.bin.enc`, rawAsrData)
+      await expect(transferMgr.getTransferMeta(sampleAsr.id)).rejects.toThrow()
+      const sampleAsrItem = listedAsr.find((it: { id: string }) => it.id === sampleAsr.id)
+      const badCrossDest = path.join(tmpDir, `cross-${sampleAsr.id}.bin`)
+      await expect(transferMgr.downloadToFile(sampleAsrItem, badCrossDest)).rejects.toThrow()
+      expect(existsSync(badCrossDest)).toBe(false)
+
+      transferMgr.dispose()
+      asrMgr.dispose()
     } finally {
       await remote.close()
       rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 
-  it('desktop TransferManager matches fixtures/transfer-v1 golden vector set (Desktop -> Kotlin direction)', async () => {
+  it('desktop TransferManager matches fixtures/transfer-v1 golden vector set across transfers & inbox/asr (Desktop -> Kotlin direction)', async () => {
     const manifestPath = path.join(desktopTransferFixturesDir, 'manifest.json')
     expect(existsSync(manifestPath)).toBe(true)
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as TransferExportManifest & {
@@ -146,41 +193,59 @@ describe('Cross-repo CVF1 File Transfer bidirectional interoperability (Android 
         await seeder.put(remoteKey, raw)
       }
 
-      const manager = new TransferManager({
-        config: {
-          enabled: true,
-          remote: remote.config,
-          prefix: manifest.prefix,
-          imageLimitBytes: 10 * 1024 * 1024,
-          passphrase: manifest.passphrase,
-        },
-        cacheDir: path.join(tmpDir, 'transfer-cache'),
-        deviceId: 'desktop-golden-verifier',
-        senderLabel: 'Desktop Verifier',
-      })
+      const makeManager = (namespace: 'transfers' | 'inbox/asr') =>
+        new TransferManager({
+          config: {
+            enabled: true,
+            remote: remote.config,
+            prefix: manifest.prefix,
+            imageLimitBytes: 10 * 1024 * 1024,
+            passphrase: manifest.passphrase,
+          },
+          namespace,
+          cacheDir: path.join(tmpDir, `transfer-cache-${namespace.replace('/', '_')}`),
+          deviceId: 'desktop-golden-verifier',
+          senderLabel: 'Desktop Verifier',
+        })
 
-      const listed = await manager.listTransfers({ forceSweep: false })
-      expect(listed).toHaveLength(manifest.cases.length)
-      for (const c of manifest.cases) {
-        const item = listed.find((it: { id: string }) => it.id === c.id)
-        expect(item).toBeTruthy()
-        const destPath = path.join(tmpDir, `golden-${c.id}.bin`)
-        await manager.downloadToFile(item, destPath)
-        expect(sha256FileBytes(destPath)).toBe(c.sha256)
+      const transferMgr = makeManager('transfers')
+      const asrMgr = makeManager('inbox/asr')
+      const transferCases = manifest.cases.filter((c) => (c.namespace ?? 'transfers') === 'transfers')
+      const asrCases = manifest.cases.filter((c) => c.namespace === 'inbox/asr')
+      expect(asrCases.length).toBeGreaterThanOrEqual(2)
+
+      const listedTransfers = await transferMgr.listTransfers({ forceSweep: false })
+      const listedAsr = await asrMgr.listTransfers({ forceSweep: false })
+      expect(listedTransfers).toHaveLength(transferCases.length)
+      expect(listedAsr).toHaveLength(asrCases.length)
+
+      for (const [mgr, listed, subset] of [
+        [transferMgr, listedTransfers, transferCases] as const,
+        [asrMgr, listedAsr, asrCases] as const,
+      ]) {
+        for (const c of subset) {
+          const item = listed.find((it: { id: string }) => it.id === c.id)
+          expect(item).toBeTruthy()
+          if (c.asrHint) expect(item.asrHint).toEqual(c.asrHint)
+          const destPath = path.join(tmpDir, `golden-${c.id}.bin`)
+          await mgr.downloadToFile(item, destPath)
+          expect(sha256FileBytes(destPath)).toBe(c.sha256)
+        }
       }
 
       // Every negative fixture must fail decryption and leave no destination file behind
-      const baseItem = listed.find((it: { id: string }) => it.id === manifest.negativeBaseCaseId)
+      const baseItem = listedTransfers.find((it: { id: string }) => it.id === manifest.negativeBaseCaseId)
       expect(baseItem).toBeTruthy()
       for (const rel of manifest.negativeFiles) {
         const badBytes = readFileSync(path.join(desktopTransferFixturesDir, rel))
         await seeder.put(`${manifest.prefix}/transfers/data/${manifest.negativeBaseCaseId}.bin.enc`, badBytes)
         const badDest = path.join(tmpDir, `bad-${path.basename(rel)}`)
-        await expect(manager.downloadToFile(baseItem, badDest)).rejects.toThrow()
+        await expect(transferMgr.downloadToFile(baseItem, badDest)).rejects.toThrow()
         expect(existsSync(badDest)).toBe(false)
       }
 
-      manager.dispose()
+      transferMgr.dispose()
+      asrMgr.dispose()
     } finally {
       await remote.close()
       rmSync(tmpDir, { recursive: true, force: true })

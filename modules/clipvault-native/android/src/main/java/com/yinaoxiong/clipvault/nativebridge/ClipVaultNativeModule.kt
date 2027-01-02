@@ -346,11 +346,11 @@ class ClipVaultNativeModule : Module() {
       true
     }
 
-    AsyncFunction("listTransfers") { forceSweep: Boolean, promise: Promise ->
+    AsyncFunction("listTransfers") { forceSweep: Boolean, namespace: String, promise: Promise ->
       val mgr = transferManager()
       NativeRuntime.ioExecutor.execute {
         try {
-          promise.resolve(mgr.listTransfers(forceSweep = forceSweep).map { it.toBridgeMap() })
+          promise.resolve(mgr.listTransfers(forceSweep = forceSweep, namespace = namespace).map { it.toBridgeMap() })
         } catch (e: Exception) {
           promise.reject("E_LIST_TRANSFERS", e.message ?: "加载快传列表失败", e)
         }
@@ -380,7 +380,7 @@ class ClipVaultNativeModule : Module() {
       }
     }
 
-    AsyncFunction("uploadTransferUri") { uriString: String, allowOversize: Boolean, opId: String, promise: Promise ->
+    AsyncFunction("uploadTransferUri") { uriString: String, allowOversize: Boolean, opId: String, namespace: String, asrHintJson: String, promise: Promise ->
       val ctx = requireContext()
       val mgr = transferManager()
       val uri = Uri.parse(uriString)
@@ -388,12 +388,15 @@ class ClipVaultNativeModule : Module() {
         var lastEmitMs = 0L
         var lastName = uri.lastPathSegment ?: "文件"
         try {
+          val parsedHint = NativeTransferManager.parseAsrHintJson(asrHintJson)
           val meta = mgr.uploadContentUri(
             context = ctx,
             uri = uri,
             allowOversize = allowOversize,
             opId = opId,
             senderLabel = "Android",
+            namespace = namespace,
+            asrHint = parsedHint,
             onProgress = { fileName, done, total ->
               lastName = fileName
               val now = System.currentTimeMillis()
@@ -435,7 +438,7 @@ class ClipVaultNativeModule : Module() {
       }
     }
 
-    AsyncFunction("downloadTransferToDownloads") { id: String, opId: String, promise: Promise ->
+    AsyncFunction("downloadTransferToDownloads") { id: String, opId: String, namespace: String, promise: Promise ->
       val ctx = requireContext()
       val mgr = transferManager()
       NativeRuntime.ioExecutor.execute {
@@ -446,6 +449,7 @@ class ClipVaultNativeModule : Module() {
             context = ctx,
             id = id,
             opId = opId,
+            namespace = namespace,
             onProgress = { fileName, done, total ->
               lastName = fileName
               val now = System.currentTimeMillis()
@@ -516,7 +520,7 @@ class ClipVaultNativeModule : Module() {
       }
     }
 
-    AsyncFunction("openTransferFile") { id: String, opId: String, promise: Promise ->
+    AsyncFunction("openTransferFile") { id: String, opId: String, namespace: String, promise: Promise ->
       val ctx = requireContext()
       val mgr = transferManager()
       NativeRuntime.ioExecutor.execute {
@@ -527,6 +531,7 @@ class ClipVaultNativeModule : Module() {
             context = ctx,
             id = id,
             opId = opId,
+            namespace = namespace,
             onProgress = { fileName, done, total ->
               lastName = fileName
               val now = System.currentTimeMillis()
@@ -570,12 +575,12 @@ class ClipVaultNativeModule : Module() {
       }
     }
 
-    AsyncFunction("deleteTransfer") { id: String, promise: Promise ->
+    AsyncFunction("deleteTransfer") { id: String, namespace: String, promise: Promise ->
       val cacheDir = requireContext().cacheDir
       val mgr = transferManager()
       NativeRuntime.ioExecutor.execute {
         try {
-          mgr.deleteTransfer(id, cacheDir)
+          mgr.deleteTransfer(id, cacheDir, namespace)
           promise.resolve(true)
         } catch (e: Exception) {
           promise.reject("E_DELETE", e.message ?: "删除失败", e)
@@ -593,6 +598,7 @@ class ClipVaultNativeModule : Module() {
       PendingTransferShareStore.drain().map { item ->
         val map = LinkedHashMap<String, Any>()
         map["uriString"] = item.uriString
+        map["namespace"] = item.namespace
         if (item.mimeType != null) map["mimeType"] = item.mimeType
         map
       }

@@ -327,4 +327,51 @@ describe('TransfersSessionController (self-contained unit tests)', () => {
     await slowR3
     expect(ctrl3.getState().items).toEqual([])
   })
+
+  it('routes explicit inbox/asr uploads with asrHint independently of transfers without audio suffix hijacking', async () => {
+    const asrItem: NativeTransferItem = {
+      ...makeItem('77777777777777777777777777777771', 'meeting.m4a', 4000),
+      mime: 'audio/mp4',
+      asrHint: { title: '架构讨论', participants: ['我', 'HR'], speakers: 2 },
+    }
+    const normalAudio = {
+      ...makeItem('77777777777777777777777777777772', 'normal-audio.m4a', 4100),
+      mime: 'audio/mp4',
+    }
+    const uploadCalls: Array<{ uri: string; ns: string; hintJson: string }> = []
+    const listCalls: string[] = []
+    const bridge = makeMockBridge({
+      listTransfers: vi.fn(async (_sweep, ns) => {
+        listCalls.push(ns)
+        return ns === 'inbox/asr' ? [asrItem] : [normalAudio]
+      }),
+      uploadTransferUri: vi.fn(async (uri, _allow, _opId, ns, hintJson) => {
+        uploadCalls.push({ uri, ns, hintJson })
+        return { item: ns === 'inbox/asr' ? asrItem : normalAudio }
+      }),
+    })
+
+    const ctrl = new TransfersSessionController({ bridge, onStateChange: () => undefined })
+    // Normal upload of an .m4a file stays strictly in `transfers`
+    await ctrl.enqueueUploadUris(['content://normal-audio.m4a'], 'transfers')
+    expect(uploadCalls[0]).toEqual({ uri: 'content://normal-audio.m4a', ns: 'transfers', hintJson: '' })
+    expect(ctrl.getState().items.map((i) => i.id)).toEqual([normalAudio.id])
+
+    // Explicit send to inbox/asr sends serialized asrHint and isolates list state
+    ctrl.setNamespace('inbox/asr', false)
+    await ctrl.enqueueUploadUris(['content://meeting.m4a'], 'inbox/asr', {
+      title: ' 架构讨论 ',
+      participants: ['我', ' HR '],
+      speakers: 2,
+    })
+    expect(uploadCalls[1]).toEqual({
+      uri: 'content://meeting.m4a',
+      ns: 'inbox/asr',
+      hintJson: JSON.stringify({ title: '架构讨论', participants: ['我', 'HR'], speakers: 2 }),
+    })
+    expect(ctrl.getState().items.map((i) => i.id)).toEqual([asrItem.id])
+
+    await ctrl.refresh(false)
+    expect(listCalls).toEqual(['inbox/asr'])
+  })
 })

@@ -8,6 +8,7 @@ import android.os.Build
 data class PendingSharedFile(
   val uriString: String,
   val mimeType: String? = null,
+  val namespace: String = NativeTransferManager.DEFAULT_NAMESPACE,
 )
 
 enum class ShareRouteTarget {
@@ -27,6 +28,8 @@ object PendingTransferShareStore {
   const val ACTION_CLIPVAULT_TRANSFER_SHARE = "com.yinaoxiong.clipvault.action.TRANSFER_SHARE"
   const val EXTRA_TRANSFER_URIS = "com.yinaoxiong.clipvault.extra.TRANSFER_URIS"
   const val EXTRA_TRANSFER_MIME = "com.yinaoxiong.clipvault.extra.TRANSFER_MIME"
+  const val EXTRA_TRANSFER_NAMESPACE = "com.yinaoxiong.clipvault.extra.TRANSFER_NAMESPACE"
+  const val ASR_SHARE_ALIAS_SUFFIX = ".AsrInboxShareActivity"
 
   private val lock = Any()
   private val queue = ArrayDeque<PendingSharedFile>()
@@ -35,6 +38,19 @@ object PendingTransferShareStore {
 
   fun setListener(cb: (() -> Unit)?) {
     listener = cb
+  }
+
+  /**
+   * Explicitly maps the Android Share Sheet component to its target namespace.
+   * Audio files shared to the regular "发送到 ClipVault" target ALWAYS stay in `transfers`;
+   * ONLY explicit selection of the "发去转写 (ClipVault)" alias targets `inbox/asr`.
+   */
+  fun resolveShareNamespace(componentClassName: String?): String {
+    return if (componentClassName?.endsWith(ASR_SHARE_ALIAS_SUFFIX) == true) {
+      NativeTransferManager.ASR_INBOX_NAMESPACE
+    } else {
+      NativeTransferManager.DEFAULT_NAMESPACE
+    }
   }
 
   /**
@@ -98,6 +114,11 @@ object PendingTransferShareStore {
   fun captureFromMainActivityIntent(intent: Intent?): Boolean {
     if (intent == null || intent.action != ACTION_CLIPVAULT_TRANSFER_SHARE) return false
     val mime = intent.getStringExtra(EXTRA_TRANSFER_MIME)
+    val namespace = try {
+      NativeTransferManager.normalizeNamespace(intent.getStringExtra(EXTRA_TRANSFER_NAMESPACE))
+    } catch (_: Exception) {
+      NativeTransferManager.DEFAULT_NAMESPACE
+    }
     val uris = LinkedHashSet<String>()
     val listExtra = intent.getStringArrayListExtra(EXTRA_TRANSFER_URIS)
     if (listExtra != null) {
@@ -116,7 +137,8 @@ object PendingTransferShareStore {
     // Clear action so Android config changes / activity recreations do not re-enqueue the same intent.
     intent.action = Intent.ACTION_MAIN
     intent.removeExtra(EXTRA_TRANSFER_URIS)
-    enqueue(uris.map { PendingSharedFile(uriString = it, mimeType = mime) })
+    intent.removeExtra(EXTRA_TRANSFER_NAMESPACE)
+    enqueue(uris.map { PendingSharedFile(uriString = it, mimeType = mime, namespace = namespace) })
     return true
   }
 

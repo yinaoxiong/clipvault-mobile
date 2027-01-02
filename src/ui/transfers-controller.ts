@@ -4,6 +4,8 @@ import type {
   NativeTransferProgressEvent,
   NativeTransferSoftLimitNotice,
   NativeTransferUploadResult,
+  TransferAsrHint,
+  TransferNamespace,
 } from '../../modules/clipvault-native/src'
 
 export const DEFAULT_TRANSFER_SOFT_LIMIT_BYTES = 100 * 1024 * 1024
@@ -11,16 +13,31 @@ export const DEFAULT_TRANSFER_SOFT_LIMIT_BYTES = 100 * 1024 * 1024
 export interface TransferBridgeApi {
   getTransferSoftLimitBytes(): Promise<number>
   setTransferSoftLimitBytes(limitBytes: number): Promise<boolean>
-  listTransfers(forceSweep: boolean): Promise<NativeTransferItem[]>
+  listTransfers(forceSweep: boolean, namespace: TransferNamespace): Promise<NativeTransferItem[]>
   pickTransferFiles(): Promise<string[]>
-  uploadTransferUri(uriString: string, allowOversize: boolean, opId: string): Promise<NativeTransferUploadResult>
-  downloadTransferToDownloads(id: string, opId: string): Promise<NativeTransferDownloadResult>
-  openTransferFile(id: string, opId: string): Promise<{ opened: boolean; fileName: string }>
-  deleteTransfer(id: string): Promise<boolean>
+  uploadTransferUri(
+    uriString: string,
+    allowOversize: boolean,
+    opId: string,
+    namespace: TransferNamespace,
+    asrHintJson: string,
+  ): Promise<NativeTransferUploadResult>
+  downloadTransferToDownloads(
+    id: string,
+    opId: string,
+    namespace: TransferNamespace,
+  ): Promise<NativeTransferDownloadResult>
+  openTransferFile(
+    id: string,
+    opId: string,
+    namespace: TransferNamespace,
+  ): Promise<{ opened: boolean; fileName: string }>
+  deleteTransfer(id: string, namespace: TransferNamespace): Promise<boolean>
   cancelTransfer(opId: string | null): Promise<boolean>
 }
 
 export interface TransfersControllerState {
+  namespace: TransferNamespace
   items: NativeTransferItem[]
   loading: boolean
   hasLoadedOnce: boolean
@@ -38,6 +55,12 @@ export interface TransfersControllerDeps {
   createOpId?: () => string
 }
 
+interface QueuedUploadTask {
+  uriString: string
+  namespace: TransferNamespace
+  asrHint?: TransferAsrHint
+}
+
 let fallbackOpCounter = 0
 function defaultCreateOpId(): string {
   fallbackOpCounter += 1
@@ -51,17 +74,31 @@ function upsertSortedItems(items: NativeTransferItem[], incoming: NativeTransfer
   return filtered
 }
 
+function normalizeAsrHintForWire(hint?: TransferAsrHint): TransferAsrHint | undefined {
+  if (!hint) return undefined
+  const title = hint.title?.trim() || undefined
+  const participants = hint.participants?.map((p) => p.trim()).filter(Boolean)
+  const speakers = typeof hint.speakers === 'number' && Number.isInteger(hint.speakers) && hint.speakers > 0
+    ? hint.speakers
+    : undefined
+  const out: TransferAsrHint = {}
+  if (title) out.title = title
+  if (participants && participants.length > 0) out.participants = participants
+  if (speakers !== undefined) out.speakers = speakers
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /**
- * Pure, generation-isolated controller for Android File Transfer screen.
+ * Pure, generation-isolated controller for Android File Transfer & explicit ASR Inbox screen.
  * Guarantees:
- * - Config switches or dispose() increment sessionGen and cancel active native calls,
- *   ensuring stale async responses from an old server/prefix can never pollute current state.
- * - Multi-file uploads (SAF picker or Android Share Sheet) run sequentially and pause cleanly
- *   when a file exceeds softLimitBytes until the user confirms or skips it.
+ * - Transfers (`transfers`) and ASR Inbox (`inbox/asr`) are physically isolated; audio files sent
+ *   via normal transfer are NEVER auto-hijacked into `inbox/asr`.
+ * - Config switches or dispose() increment sessionGen and cancel active native calls.
  */
 export class TransfersSessionController {
   private readonly createOpId: () => string
   private state: TransfersControllerState = {
+    namespace: 'transfers',
     items: [],
     loading: false,
     hasLoadedOnce: false,
@@ -76,7 +113,7 @@ export class TransfersSessionController {
   private disposed = false
   private currentOpId: string | null = null
   private cancelledOpIds = new Set<string>()
-  private uploadQueue: string[] = []
+  private uploadQueue: QueuedUploadTask[] = []
   private processingQueue = false
 
   constructor(private readonly deps: TransfersControllerDeps) {
@@ -96,6 +133,21 @@ export class TransfersSessionController {
 
   private isAlive(gen: number): boolean {
     return !this.disposed && gen === this.sessionGen
+  }
+
+  setNamespace(nextNamespace: TransferNamespace, shouldRefresh = true) {
+    if (this.disposed || this.state.namespace === nextNamespace) return
+    this.listGen += 1
+    this.emit({
+      namespace: nextNamespace,
+      items: [],
+      loading: false,
+      hasLoadedOnce: false,
+      error: null,
+    })
+    if (shouldRefresh) {
+      void this.refresh(false)
+    }
   }
 
   async loadSoftLimit(): Promise<number> {
@@ -147,11 +199,6 @@ export class TransfersSessionController {
     }
   }
 
-  /**
-   * Called when NativeTransferManager detects a vault.json salt rotation on the same prefix.
-   * Invalidates any earlier in-flight listTransfers() via listGen, discards stale items immediately,
-   * and reloads from the new vault WITHOUT cancelling an in-flight upload on the new vault key.
-   */
   handleVaultSaltChanged() {
     if (this.disposed) return
     this.listGen += 1
@@ -169,10 +216,11 @@ export class TransfersSessionController {
     if (!bridge) return
     const gen = this.sessionGen
     const reqListGen = ++this.listGen
+    const ns = this.state.namespace
     this.emit({ loading: true, error: null })
     try {
-      const items = await bridge.listTransfers(forceSweep)
-      if (!this.isAlive(gen) || reqListGen !== this.listGen) return
+      const items = await bridge.listTransfers(forceSweep, ns)
+      if (!this.isAlive(gen) || reqListGen !== this.listGen || this.state.namespace !== ns) return
       const sorted = items.slice().sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
       this.emit({
         items: sorted,
@@ -181,34 +229,48 @@ export class TransfersSessionController {
         error: null,
       })
     } catch (err) {
-      if (!this.isAlive(gen) || reqListGen !== this.listGen) return
+      if (!this.isAlive(gen) || reqListGen !== this.listGen || this.state.namespace !== ns) return
       const msg = err instanceof Error ? err.message : '加载快传文件列表失败'
       this.emit({ loading: false, hasLoadedOnce: true, error: msg })
       this.deps.onToast?.(msg)
     }
   }
 
-  async pickAndUpload(): Promise<void> {
+  async pickFiles(): Promise<string[]> {
     const bridge = this.deps.bridge
     if (!bridge) {
       this.deps.onToast?.('原生文件选择模块不可用')
-      return
+      return []
     }
     const gen = this.sessionGen
     try {
       const uris = await bridge.pickTransferFiles()
-      if (!this.isAlive(gen) || uris.length === 0) return
-      await this.enqueueUploadUris(uris)
+      if (!this.isAlive(gen)) return []
+      return uris
     } catch (err) {
-      if (!this.isAlive(gen)) return
+      if (!this.isAlive(gen)) return []
       this.deps.onToast?.(err instanceof Error ? err.message : '选择文件失败')
+      return []
     }
   }
 
-  async enqueueUploadUris(uris: string[]): Promise<void> {
+  async pickAndUpload(namespace: TransferNamespace = 'transfers', asrHint?: TransferAsrHint): Promise<void> {
+    const uris = await this.pickFiles()
+    if (uris.length === 0) return
+    await this.enqueueUploadUris(uris, namespace, asrHint)
+  }
+
+  async enqueueUploadUris(
+    uris: string[],
+    namespace: TransferNamespace = 'transfers',
+    asrHint?: TransferAsrHint,
+  ): Promise<void> {
     const cleaned = uris.map((u) => u.trim()).filter(Boolean)
     if (!cleaned.length || this.disposed) return
-    this.uploadQueue.push(...cleaned)
+    const cleanHint = namespace === 'inbox/asr' ? normalizeAsrHintForWire(asrHint) : undefined
+    for (const uriString of cleaned) {
+      this.uploadQueue.push({ uriString, namespace, asrHint: cleanHint })
+    }
     this.emit({ pendingQueueCount: this.uploadQueue.length })
     if (!this.processingQueue && !this.state.pendingOversize) {
       await this.processUploadQueue()
@@ -222,7 +284,14 @@ export class TransfersSessionController {
     this.processingQueue = true
     this.emit({ pendingOversize: null })
     try {
-      await this.uploadSingleUri(pending.uriString, true)
+      await this.uploadSingleTask(
+        {
+          uriString: pending.uriString,
+          namespace: pending.namespace ?? 'transfers',
+          asrHint: pending.asrHint,
+        },
+        true,
+      )
     } finally {
       this.processingQueue = false
     }
@@ -243,9 +312,9 @@ export class TransfersSessionController {
     const gen = this.sessionGen
     try {
       while (this.uploadQueue.length > 0 && this.isAlive(gen)) {
-        const nextUri = this.uploadQueue.shift()!
+        const nextTask = this.uploadQueue.shift()!
         this.emit({ pendingQueueCount: this.uploadQueue.length })
-        const pausedForConfirm = await this.uploadSingleUri(nextUri, false)
+        const pausedForConfirm = await this.uploadSingleTask(nextTask, false)
         if (pausedForConfirm || !this.isAlive(gen)) {
           break
         }
@@ -258,7 +327,7 @@ export class TransfersSessionController {
     }
   }
 
-  private async uploadSingleUri(uriString: string, allowOversize: boolean): Promise<boolean> {
+  private async uploadSingleTask(task: QueuedUploadTask, allowOversize: boolean): Promise<boolean> {
     const bridge = this.deps.bridge
     if (!bridge) return false
     const gen = this.sessionGen
@@ -268,7 +337,7 @@ export class TransfersSessionController {
       activeOp: {
         opId,
         direction: 'upload',
-        fileName: '准备加密上传…',
+        fileName: task.namespace === 'inbox/asr' ? '准备发去转写…' : '准备加密上传…',
         transferredBytes: 0,
         totalBytes: 0,
         status: 'running',
@@ -276,22 +345,30 @@ export class TransfersSessionController {
       error: null,
     })
     try {
-      const res = await bridge.uploadTransferUri(uriString, allowOversize, opId)
+      const hintJson = task.asrHint ? JSON.stringify(task.asrHint) : ''
+      const res = await bridge.uploadTransferUri(task.uriString, allowOversize, opId, task.namespace, hintJson)
       if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return false
       if (this.currentOpId === opId) {
         this.currentOpId = null
         this.emit({ activeOp: null })
       }
       if (res.softLimitExceeded) {
-        this.emit({ pendingOversize: res.softLimitExceeded })
+        this.emit({
+          pendingOversize: {
+            ...res.softLimitExceeded,
+            namespace: task.namespace,
+            asrHint: task.asrHint,
+          },
+        })
         return true
       }
       if (res.item) {
-        // Supersede any earlier in-flight refresh() so a pre-upload directory snapshot
-        // cannot overwrite the newly uploaded item (GPT R2-03).
-        this.listGen += 1
-        this.emit({ items: upsertSortedItems(this.state.items, res.item), loading: false })
-        this.deps.onToast?.(`已加密发送：${res.item.name}`)
+        if (this.state.namespace === task.namespace) {
+          this.listGen += 1
+          this.emit({ items: upsertSortedItems(this.state.items, res.item), loading: false })
+        }
+        const verb = task.namespace === 'inbox/asr' ? '已加密发去转写' : '已加密发送'
+        this.deps.onToast?.(`${verb}：${res.item.name}`)
       }
       return false
     } catch (err) {
@@ -314,6 +391,7 @@ export class TransfersSessionController {
       return null
     }
     const gen = this.sessionGen
+    const ns = this.state.namespace
     const opId = this.createOpId()
     this.currentOpId = opId
     this.emit({
@@ -329,7 +407,7 @@ export class TransfersSessionController {
       error: null,
     })
     try {
-      const res = await bridge.downloadTransferToDownloads(item.id, opId)
+      const res = await bridge.downloadTransferToDownloads(item.id, opId, ns)
       if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return null
       if (this.currentOpId === opId) {
         this.currentOpId = null
@@ -360,6 +438,7 @@ export class TransfersSessionController {
       return false
     }
     const gen = this.sessionGen
+    const ns = this.state.namespace
     const opId = this.createOpId()
     this.currentOpId = opId
     this.emit({
@@ -375,7 +454,7 @@ export class TransfersSessionController {
       error: null,
     })
     try {
-      await bridge.openTransferFile(item.id, opId)
+      await bridge.openTransferFile(item.id, opId, ns)
       if (!this.isAlive(gen) || this.cancelledOpIds.has(opId)) return false
       if (this.currentOpId === opId) {
         this.currentOpId = null
@@ -397,11 +476,10 @@ export class TransfersSessionController {
     const bridge = this.deps.bridge
     if (!bridge) return false
     const gen = this.sessionGen
+    const ns = this.state.namespace
     try {
-      await bridge.deleteTransfer(id)
-      if (!this.isAlive(gen)) return false
-      // Supersede any earlier in-flight refresh() so a pre-delete directory snapshot
-      // cannot resurrect the deleted item (GPT R2-03).
+      await bridge.deleteTransfer(id, ns)
+      if (!this.isAlive(gen) || this.state.namespace !== ns) return false
       this.listGen += 1
       this.emit({ items: this.state.items.filter((it) => it.id !== id), loading: false })
       this.deps.onToast?.('已从云端删除该文件')

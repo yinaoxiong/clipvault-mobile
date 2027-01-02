@@ -13,6 +13,8 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import {
   clipVaultNative,
   type NativeTransferProgressEvent,
+  type TransferAsrHint,
+  type TransferNamespace,
 } from './modules/clipvault-native/src'
 import { createNativeBlobCache, createNativeCryptoProvider } from './src/core/crypto-adapter'
 import { openExpoSqliteDriver } from './src/core/expo-sqlite-driver'
@@ -60,6 +62,7 @@ function ClipVaultRoot() {
     loadingMore: false,
   })
   const [transfersState, setTransfersState] = useState<TransfersControllerState>({
+    namespace: 'transfers',
     items: [],
     loading: false,
     hasLoadedOnce: false,
@@ -69,6 +72,7 @@ function ClipVaultRoot() {
     pendingOversize: null,
     pendingQueueCount: 0,
   })
+  const [pendingAsrUris, setPendingAsrUris] = useState<string[] | null>(null)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: 'unconfigured' })
   const [sendingClipboard, setSendingClipboard] = useState(false)
   const [selectedItem, setSelectedItem] = useState<StoredClip | null>(null)
@@ -105,7 +109,15 @@ function ClipVaultRoot() {
         return
       }
       setTab('transfers')
-      void transfersControllerRef.current?.enqueueUploadUris(pending.map((p) => p.uriString))
+      const asrUris = pending.filter((p) => p.namespace === 'inbox/asr').map((p) => p.uriString)
+      const normalUris = pending.filter((p) => p.namespace !== 'inbox/asr').map((p) => p.uriString)
+      if (normalUris.length > 0) {
+        void transfersControllerRef.current?.enqueueUploadUris(normalUris, 'transfers')
+      }
+      if (asrUris.length > 0) {
+        transfersControllerRef.current?.setNamespace('inbox/asr', true)
+        setPendingAsrUris(asrUris)
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '读取系统分享文件失败')
     }
@@ -225,7 +237,28 @@ function ClipVaultRoot() {
       transfersCtrl.handleVaultSaltChanged()
     })
 
-    return () => {
+    const handleStartSendToAsr = useCallback(async () => {
+    const ctrl = transfersControllerRef.current
+    if (!ctrl) return
+    const uris = await ctrl.pickFiles()
+    if (uris.length > 0) {
+      setPendingAsrUris(uris)
+    }
+  }, [])
+
+  const handleSubmitAsrModal = useCallback((uris: string[], hint?: TransferAsrHint) => {
+    setPendingAsrUris(null)
+    const ctrl = transfersControllerRef.current
+    if (!ctrl) return
+    ctrl.setNamespace('inbox/asr', false)
+    void ctrl.enqueueUploadUris(uris, 'inbox/asr', hint)
+  }, [])
+
+  const handleSwitchNamespace = useCallback((ns: TransferNamespace) => {
+    transfersControllerRef.current?.setNamespace(ns, true)
+  }, [])
+
+  return () => {
       progressSub?.remove()
       pendingShareSub?.remove()
       vaultChangedSub?.remove()
@@ -252,7 +285,28 @@ function ClipVaultRoot() {
         void drainSharedTransfers()
       }
     })
-    return () => sub.remove()
+    const handleStartSendToAsr = useCallback(async () => {
+    const ctrl = transfersControllerRef.current
+    if (!ctrl) return
+    const uris = await ctrl.pickFiles()
+    if (uris.length > 0) {
+      setPendingAsrUris(uris)
+    }
+  }, [])
+
+  const handleSubmitAsrModal = useCallback((uris: string[], hint?: TransferAsrHint) => {
+    setPendingAsrUris(null)
+    const ctrl = transfersControllerRef.current
+    if (!ctrl) return
+    ctrl.setNamespace('inbox/asr', false)
+    void ctrl.enqueueUploadUris(uris, 'inbox/asr', hint)
+  }, [])
+
+  const handleSwitchNamespace = useCallback((ns: TransferNamespace) => {
+    transfersControllerRef.current?.setNamespace(ns, true)
+  }, [])
+
+  return () => sub.remove()
   }, [drainSharedTransfers])
 
   // Auto-load transfer list the first time user opens the Transfers tab when configured
@@ -436,6 +490,27 @@ function ClipVaultRoot() {
     await ctrl.updateSoftLimit(limitBytes)
   }, [])
 
+  const handleStartSendToAsr = useCallback(async () => {
+    const ctrl = transfersControllerRef.current
+    if (!ctrl) return
+    const uris = await ctrl.pickFiles()
+    if (uris.length > 0) {
+      setPendingAsrUris(uris)
+    }
+  }, [])
+
+  const handleSubmitAsrModal = useCallback((uris: string[], hint?: TransferAsrHint) => {
+    setPendingAsrUris(null)
+    const ctrl = transfersControllerRef.current
+    if (!ctrl) return
+    ctrl.setNamespace('inbox/asr', false)
+    void ctrl.enqueueUploadUris(uris, 'inbox/asr', hint)
+  }, [])
+
+  const handleSwitchNamespace = useCallback((ns: TransferNamespace) => {
+    transfersControllerRef.current?.setNamespace(ns, true)
+  }, [])
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.surface }]} edges={['top', 'bottom']}>
       <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
@@ -468,6 +543,7 @@ function ClipVaultRoot() {
           <TransfersScreen
             theme={theme}
             configured={savedConfig !== null}
+            namespace={transfersState.namespace}
             items={transfersState.items}
             loading={transfersState.loading}
             error={transfersState.error}
@@ -475,8 +551,13 @@ function ClipVaultRoot() {
             activeOp={transfersState.activeOp}
             pendingOversize={transfersState.pendingOversize}
             pendingQueueCount={transfersState.pendingQueueCount}
+            pendingAsrUris={pendingAsrUris}
+            onSwitchNamespace={handleSwitchNamespace}
             onRefresh={() => void transfersControllerRef.current?.refresh(true)}
-            onPickFiles={() => void transfersControllerRef.current?.pickAndUpload()}
+            onPickFiles={() => void transfersControllerRef.current?.pickAndUpload('transfers')}
+            onStartSendToAsr={() => void handleStartSendToAsr()}
+            onSubmitAsrModal={handleSubmitAsrModal}
+            onDismissAsrModal={() => setPendingAsrUris(null)}
             onDownload={(item) => void transfersControllerRef.current?.downloadToDownloads(item)}
             onOpenFile={(item) => void transfersControllerRef.current?.openFile(item)}
             onDelete={(id) => void transfersControllerRef.current?.deleteTransfer(id)}

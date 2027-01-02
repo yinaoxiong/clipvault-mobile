@@ -1,9 +1,14 @@
 {
   "version": 1,
+  "generator": "clipvault-export-transfer-fixtures",
   "passphrase": "clipvault-transfer-fixture-v1",
   "prefix": "clipvault-fixture",
   "vaultKeyPath": "clipvault-fixture/vault.json",
   "remoteFiles": [
+    "clipvault-fixture/inbox/asr/data/00000000000000000000000000000006.bin.enc",
+    "clipvault-fixture/inbox/asr/data/00000000000000000000000000000007.bin.enc",
+    "clipvault-fixture/inbox/asr/items/00000000000000000000000000000006.meta.enc",
+    "clipvault-fixture/inbox/asr/items/00000000000000000000000000000007.meta.enc",
     "clipvault-fixture/transfers/data/00000000000000000000000000000001.bin.enc",
     "clipvault-fixture/transfers/data/00000000000000000000000000000002.bin.enc",
     "clipvault-fixture/transfers/data/00000000000000000000000000000003.bin.enc",
@@ -19,6 +24,7 @@
   "cases": [
     {
       "label": "empty",
+      "namespace": "transfers",
       "id": "00000000000000000000000000000001",
       "name": "empty.txt",
       "size": 0,
@@ -34,6 +40,7 @@
     },
     {
       "label": "small_text",
+      "namespace": "transfers",
       "id": "00000000000000000000000000000002",
       "name": "hello-clipvault.txt",
       "size": 80,
@@ -49,6 +56,7 @@
     },
     {
       "label": "exact_64k",
+      "namespace": "transfers",
       "id": "00000000000000000000000000000003",
       "name": "exact-64k.bin",
       "size": 65536,
@@ -64,6 +72,7 @@
     },
     {
       "label": "64k_plus_1",
+      "namespace": "transfers",
       "id": "00000000000000000000000000000004",
       "name": "chunk-plus-1.bin",
       "size": 65537,
@@ -79,6 +88,7 @@
     },
     {
       "label": "multi_chunk_unicode",
+      "namespace": "transfers",
       "id": "00000000000000000000000000000005",
       "name": "2027年报销发票_测试 (1).pdf",
       "size": 200000,
@@ -91,6 +101,46 @@
       "metaKey": "clipvault-fixture/transfers/items/00000000000000000000000000000005.meta.enc",
       "dataKey": "clipvault-fixture/transfers/data/00000000000000000000000000000005.bin.enc",
       "encryptedDataBytes": 200096
+    },
+    {
+      "label": "asr_inbox_m4a_with_hint",
+      "namespace": "inbox/asr",
+      "id": "00000000000000000000000000000006",
+      "name": "20270102_周会沟通.m4a",
+      "size": 90000,
+      "mime": "audio/mp4",
+      "sha256": "2d42ef459df3ad049d8e6521d990bb38b69cb94ecde54fa7a8e80c7e5a42adbe",
+      "chunkSize": 65536,
+      "createdAt": 1798773606000,
+      "senderDeviceId": "desktop-fixture-01",
+      "senderLabel": "Windows Fixture",
+      "asrHint": {
+        "title": "产品方案对齐",
+        "participants": [
+          "我",
+          "张三"
+        ],
+        "speakers": 2
+      },
+      "metaKey": "clipvault-fixture/inbox/asr/items/00000000000000000000000000000006.meta.enc",
+      "dataKey": "clipvault-fixture/inbox/asr/data/00000000000000000000000000000006.bin.enc",
+      "encryptedDataBytes": 90064
+    },
+    {
+      "label": "asr_inbox_aac_plain",
+      "namespace": "inbox/asr",
+      "id": "00000000000000000000000000000007",
+      "name": "微信录音_20270102.aac",
+      "size": 18432,
+      "mime": "audio/aac",
+      "sha256": "002b451f194a5cc5c82a93f06e06f956351a734460f909925bf2d42fc2858b58",
+      "chunkSize": 65536,
+      "createdAt": 1798773607000,
+      "senderDeviceId": "desktop-fixture-01",
+      "senderLabel": "Windows Fixture",
+      "metaKey": "clipvault-fixture/inbox/asr/items/00000000000000000000000000000007.meta.enc",
+      "dataKey": "clipvault-fixture/inbox/asr/data/00000000000000000000000000000007.bin.enc",
+      "encryptedDataBytes": 18480
     }
   ],
   "negativeBaseCaseId": "00000000000000000000000000000005",

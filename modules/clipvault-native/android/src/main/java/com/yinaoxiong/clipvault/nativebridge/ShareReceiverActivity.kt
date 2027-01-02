@@ -68,6 +68,16 @@ class ShareReceiverActivity : Activity() {
     }
 
     val streamUris = PendingTransferShareStore.extractStreamUris(intent)
+    val shareNamespace = PendingTransferShareStore.resolveShareNamespace(intent.component?.className)
+    if (shareNamespace == NativeTransferManager.ASR_INBOX_NAMESPACE) {
+      if (streamUris.isEmpty()) {
+        NativeRuntime.toast(appContext, "请分享音频文件到「发去转写」")
+        return false
+      }
+      forwardToTransfer(streamUris, intent.type, shareNamespace)
+      return false
+    }
+
     val hasExtraStream = PendingTransferShareStore.hasExtraStream(intent)
     val rawExtraText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
     val hasExtraText = !rawExtraText.isNullOrEmpty()
@@ -82,7 +92,7 @@ class ShareReceiverActivity : Activity() {
 
     return when (target) {
       ShareRouteTarget.FILE_TRANSFER -> {
-        forwardToTransfer(streamUris, intent.type)
+        forwardToTransfer(streamUris, intent.type, NativeTransferManager.DEFAULT_NAMESPACE)
         false
       }
 
@@ -110,7 +120,7 @@ class ShareReceiverActivity : Activity() {
           NativeRuntime.mainHandler.post {
             if (escalateToTransfer) {
               try {
-                forwardToTransfer(listOf(uri), intent.type)
+                forwardToTransfer(listOf(uri), intent.type, NativeTransferManager.DEFAULT_NAMESPACE)
               } catch (e: Exception) {
                 NativeRuntime.toast(appContext, "转入文件快传失败: ${e.message ?: "未知错误"}")
               }
@@ -172,7 +182,11 @@ class ShareReceiverActivity : Activity() {
     }
   }
 
-  private fun forwardToTransfer(uris: List<Uri>, mimeType: String?) {
+  private fun forwardToTransfer(
+    uris: List<Uri>,
+    mimeType: String?,
+    namespace: String = NativeTransferManager.DEFAULT_NAMESPACE,
+  ) {
     if (uris.isEmpty()) {
       NativeRuntime.toast(applicationContext, "未读取到可传输的文件")
       return
@@ -184,6 +198,10 @@ class ShareReceiverActivity : Activity() {
       putStringArrayListExtra(
         PendingTransferShareStore.EXTRA_TRANSFER_URIS,
         ArrayList(uris.map { it.toString() }),
+      )
+      putExtra(
+        PendingTransferShareStore.EXTRA_TRANSFER_NAMESPACE,
+        NativeTransferManager.normalizeNamespace(namespace),
       )
       if (!mimeType.isNullOrBlank()) {
         putExtra(PendingTransferShareStore.EXTRA_TRANSFER_MIME, mimeType)

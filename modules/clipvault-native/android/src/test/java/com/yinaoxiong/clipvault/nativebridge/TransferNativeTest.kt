@@ -323,6 +323,31 @@ class TransferNativeTest {
     } catch (_: ImageValidator.ImageTooLargeException) {
       // expected -> triggers escalation to file transfer
     }
+
+    // Explicit Share Sheet target routing: audio files shared to normal ShareReceiverActivity stay in `transfers`;
+    // ONLY explicit selection of AsrInboxShareActivity targets `inbox/asr` (no suffix hijacking).
+    assertEquals(
+      NativeTransferManager.DEFAULT_NAMESPACE,
+      PendingTransferShareStore.resolveShareNamespace("com.yinaoxiong.clipvault.nativebridge.ShareReceiverActivity"),
+    )
+    assertEquals(
+      NativeTransferManager.DEFAULT_NAMESPACE,
+      PendingTransferShareStore.resolveShareNamespace(null),
+    )
+    assertEquals(
+      NativeTransferManager.ASR_INBOX_NAMESPACE,
+      PendingTransferShareStore.resolveShareNamespace("com.yinaoxiong.clipvault.nativebridge.AsrInboxShareActivity"),
+    )
+    assertEquals(
+      ShareRouteTarget.FILE_TRANSFER,
+      PendingTransferShareStore.classifySharePayload(Intent.ACTION_SEND, "audio/mp4", hasExtraText = false, streamUriCount = 1),
+    )
+    // Extended audio MIME types
+    assertEquals("audio/aac", TransferCrypto.guessMimeType("clip.aac"))
+    assertEquals("audio/ogg", TransferCrypto.guessMimeType("clip.ogg"))
+    assertEquals("audio/opus", TransferCrypto.guessMimeType("clip.opus"))
+    assertEquals("audio/flac", TransferCrypto.guessMimeType("clip.flac"))
+    assertEquals("audio/amr", TransferCrypto.guessMimeType("clip.amr"))
   }
 
   @Test
@@ -348,28 +373,70 @@ class TransferNativeTest {
         StoredSyncConfig(endpoint = endpoint, prefix = prefix, username = "", password = "", passphrase = passphrase),
       )
       val manager = NativeTransferManager(storage)
-      val listed = manager.listTransfers(forceSweep = false)
-      assertEquals(cases.size, listed.size)
+      val listedTransfers = manager.listTransfers(forceSweep = false, namespace = NativeTransferManager.DEFAULT_NAMESPACE)
+      val listedAsr = manager.listTransfers(forceSweep = false, namespace = NativeTransferManager.ASR_INBOX_NAMESPACE)
+      val transferCases = cases.filter { (it.str("namespace") ?: "transfers") == "transfers" }
+      val asrCases = cases.filter { it.str("namespace") == "inbox/asr" }
+      assertEquals(transferCases.size, listedTransfers.size)
+      assertEquals(asrCases.size, listedAsr.size)
+      assertTrue("Golden fixtures must include inbox/asr cases", asrCases.size >= 2)
+
+      val listedByNs = mapOf(
+        "transfers" to listedTransfers,
+        "inbox/asr" to listedAsr,
+      )
 
       for (c in cases) {
+        val ns = c.str("namespace") ?: "transfers"
         val id = c.str("id")!!
         val expectedName = c.str("name")!!
         val expectedSize = c.long("size")!!
         val expectedSha = c.str("sha256")!!
-        val item = listed.first { it.id == id }
+        val item = listedByNs[ns]!!.first { it.id == id }
         assertEquals(expectedName, item.name)
         assertEquals(expectedSize, item.size)
         assertEquals(expectedSha, item.sha256)
+        val expectedHint = c.obj("asrHint")
+        if (expectedHint != null) {
+          assertEquals(expectedHint.str("title"), item.asrHint?.title)
+          val expParts = expectedHint.arr("participants")?.items?.map { (it as JsonVal.Str).value }
+          assertEquals(expParts, item.asrHint?.participants)
+          assertEquals(expectedHint.long("speakers")?.toInt(), item.asrHint?.speakers)
+        } else {
+          assertEquals(null, item.asrHint)
+        }
 
         val dest = File(work, "out-$id.bin")
-        manager.downloadToFile(item, dest)
+        manager.downloadToFile(item, dest, namespace = ns)
         assertEquals(expectedSize, dest.length())
         assertEquals(expectedSha, ClipVaultCrypto.sha256Hex(dest.readBytes()))
       }
 
+      // Cross-namespace AAD tamper test: copying an inbox/asr item into transfers/ MUST fail decryption
+      val asrSample = asrCases.first()
+      val asrId = asrSample.str("id")!!
+      val asrMetaRaw = dav.files["$prefix/inbox/asr/items/$asrId.meta.enc"]!!
+      val asrDataRaw = dav.files["$prefix/inbox/asr/data/$asrId.bin.enc"]!!
+      dav.putRaw("$prefix/transfers/items/$asrId.meta.enc", asrMetaRaw)
+      dav.putRaw("$prefix/transfers/data/$asrId.bin.enc", asrDataRaw)
+      try {
+        manager.getTransferMeta(asrId, namespace = NativeTransferManager.DEFAULT_NAMESPACE)
+        fail("Cross-namespace copied .meta.enc must fail AAD check")
+      } catch (_: Exception) {
+        // expected
+      }
+      val asrItem = listedAsr.first { it.id == asrId }
+      val crossDest = File(work, "cross-$asrId.bin")
+      try {
+        manager.downloadToFile(asrItem, crossDest, namespace = NativeTransferManager.DEFAULT_NAMESPACE)
+        fail("Cross-namespace copied .bin.enc must fail CVF1 AAD check")
+      } catch (_: Exception) {
+        assertFalse(crossDest.exists())
+      }
+
       // Verify all 5 desktop-generated negative tampered .bin.enc fixtures fail cleanly
       val baseId = manifestObj.str("negativeBaseCaseId")!!
-      val baseItem = listed.first { it.id == baseId }
+      val baseItem = listedTransfers.first { it.id == baseId }
       val negFiles = manifestObj.arr("negativeFiles")!!.items.map { (it as JsonVal.Str).value }
       assertTrue(negFiles.size >= 5)
       for (rel in negFiles) {
@@ -414,14 +481,41 @@ class TransferNativeTest {
         assertEquals(500_000L, e.limitBytes)
       }
 
-      // 2. Upload 5 interop test cases (empty, small, 64 KiB, 64 KiB+1, 200 KiB + Unicode filename)
-      data class Spec(val label: String, val id: String, val name: String, val bytes: ByteArray)
+      // 2. Upload 7 interop test cases (5 transfers + 2 inbox/asr incl. asrHint & .aac)
+      data class Spec(
+        val label: String,
+        val id: String,
+        val name: String,
+        val bytes: ByteArray,
+        val namespace: String = NativeTransferManager.DEFAULT_NAMESPACE,
+        val asrHint: TransferAsrHint? = null,
+      )
       val specs = listOf(
         Spec("empty", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01", "empty-from-android.txt", ByteArray(0)),
         Spec("small", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02", "note.txt", "Hello from Kotlin CVF1! 安卓流式快传测试。".toByteArray(Charsets.UTF_8)),
         Spec("exact_64k", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03", "exact-64k-kt.bin", makePattern(65_536, 23)),
         Spec("64k_plus_1", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa04", "chunk-plus-1-kt.bin", makePattern(65_537, 29)),
         Spec("multi_unicode", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa05", "安卓测试文档_2027 (终版).pdf", makePattern(200_000, 43)),
+        Spec(
+          label = "asr_inbox_m4a_with_hint",
+          id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa06",
+          name = "2027年01月02日 14点00分.m4a",
+          bytes = makePattern(80_000, 53),
+          namespace = NativeTransferManager.ASR_INBOX_NAMESPACE,
+          asrHint = TransferAsrHint(
+            title = "安卓架构沟通",
+            participants = listOf("我", "同事A"),
+            speakers = 2,
+          ),
+        ),
+        Spec(
+          label = "asr_inbox_aac_plain",
+          id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa07",
+          name = "voice-memo.aac",
+          bytes = makePattern(18_000, 59),
+          namespace = NativeTransferManager.ASR_INBOX_NAMESPACE,
+          asrHint = null,
+        ),
       )
 
       val exportedCases = ArrayList<JsonVal>()
@@ -434,26 +528,32 @@ class TransferNativeTest {
           sourceOpener = { ByteArrayInputStream(spec.bytes) },
           transferId = spec.id,
           senderLabel = "Android Test",
+          namespace = spec.namespace,
+          asrHint = spec.asrHint,
         )
         val newPuts = dav.requests.subList(reqBefore, dav.requests.size).filter { it.startsWith("PUT ") }
-        val dataPos = newPuts.indexOfFirst { it.contains("transfers/data/${spec.id}.bin.enc") }
-        val metaPos = newPuts.indexOfFirst { it.contains("transfers/items/${spec.id}.meta.enc") }
+        val dataPos = newPuts.indexOfFirst { it.contains("${spec.namespace}/data/${spec.id}.bin.enc") }
+        val metaPos = newPuts.indexOfFirst { it.contains("${spec.namespace}/items/${spec.id}.meta.enc") }
         assertTrue("Data must upload before meta", dataPos >= 0 && metaPos > dataPos)
 
-        exportedCases.add(
-          CanonicalJson.obj(
-            "label" to CanonicalJson.str(spec.label),
-            "id" to CanonicalJson.str(item.id),
-            "name" to CanonicalJson.str(item.name),
-            "size" to CanonicalJson.num(item.size),
-            "mime" to CanonicalJson.str(item.mime),
-            "sha256" to CanonicalJson.str(ClipVaultCrypto.sha256Hex(spec.bytes)),
-            "chunkSize" to CanonicalJson.num(item.chunkSize),
-          ),
-        )
+        val caseFields = ArrayList<Pair<String, JsonVal>>(10)
+        caseFields.add("label" to CanonicalJson.str(spec.label))
+        caseFields.add("namespace" to CanonicalJson.str(spec.namespace))
+        caseFields.add("id" to CanonicalJson.str(item.id))
+        caseFields.add("name" to CanonicalJson.str(item.name))
+        caseFields.add("size" to CanonicalJson.num(item.size))
+        caseFields.add("mime" to CanonicalJson.str(item.mime))
+        caseFields.add("sha256" to CanonicalJson.str(ClipVaultCrypto.sha256Hex(spec.bytes)))
+        caseFields.add("chunkSize" to CanonicalJson.num(item.chunkSize))
+        item.asrHint?.toJsonObj()?.let { caseFields.add("asrHint" to it) }
+        exportedCases.add(CanonicalJson.obj(*caseFields.toTypedArray()))
       }
 
-      // Export clean encrypted WebDAV tree for T005 desktop TransferManager reverse verification
+      // Verify physical isolation between transfers and inbox/asr
+      assertEquals(5, manager.listTransfers(forceSweep = false, namespace = NativeTransferManager.DEFAULT_NAMESPACE).size)
+      assertEquals(2, manager.listTransfers(forceSweep = false, namespace = NativeTransferManager.ASR_INBOX_NAMESPACE).size)
+
+      // Export clean encrypted WebDAV tree for desktop TransferManager + CLI reverse verification
       val repoRoot = findRepoRoot()
       val outDir = File(repoRoot, "modules/clipvault-native/android/build/kotlin-transfer-interop-out")
       if (outDir.exists()) outDir.deleteRecursively()
@@ -476,8 +576,10 @@ class TransferNativeTest {
 
       // 3. Advance clock 30 days: completed transfers must NEVER auto-expire
       nowMs += 30L * 24L * 3600L * 1000L
-      val stillThere = manager.listTransfers(forceSweep = true)
-      assertEquals(specs.size, stillThere.size)
+      val stillThere = manager.listTransfers(forceSweep = true, namespace = NativeTransferManager.DEFAULT_NAMESPACE)
+      assertEquals(5, stillThere.size)
+      val stillThereAsr = manager.listTransfers(forceSweep = true, namespace = NativeTransferManager.ASR_INBOX_NAMESPACE)
+      assertEquals(2, stillThereAsr.size)
 
       // 4. Seed 3 orphan .bin.enc objects: >24h RFC1123, <24h ISO-8601, and missing lastModified
       val sdf = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {

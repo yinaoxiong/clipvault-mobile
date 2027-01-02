@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   ActivityIndicator,
   FlatList,
@@ -7,12 +7,15 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native'
 import type {
   NativeTransferItem,
   NativeTransferProgressEvent,
   NativeTransferSoftLimitNotice,
+  TransferAsrHint,
+  TransferNamespace,
 } from '../../modules/clipvault-native/src'
 import type { ThemePalette } from '../theme/tokens'
 import { formatBytes, formatRelativeTime } from './model'
@@ -20,6 +23,7 @@ import { formatBytes, formatRelativeTime } from './model'
 interface TransfersScreenProps {
   theme: ThemePalette
   configured: boolean
+  namespace: TransferNamespace
   items: NativeTransferItem[]
   loading: boolean
   error: string | null
@@ -27,8 +31,13 @@ interface TransfersScreenProps {
   activeOp: NativeTransferProgressEvent | null
   pendingOversize: NativeTransferSoftLimitNotice | null
   pendingQueueCount: number
+  pendingAsrUris: string[] | null
+  onSwitchNamespace: (ns: TransferNamespace) => void
   onRefresh: () => void
   onPickFiles: () => void
+  onStartSendToAsr: () => void
+  onSubmitAsrModal: (uris: string[], hint?: TransferAsrHint) => void
+  onDismissAsrModal: () => void
   onDownload: (item: NativeTransferItem) => void
   onOpenFile: (item: NativeTransferItem) => void
   onDelete: (id: string) => void
@@ -59,6 +68,9 @@ function fileBadgeMeta(name: string, mime: string, theme: ThemePalette): {
   if (['mp4', 'mov', 'mkv', 'webm'].includes(ext) || mime.startsWith('video/')) {
     return { label: 'VID', bg: theme.kindImageBg, ink: theme.kindImageInk }
   }
+  if (['m4a', 'mp3', 'wav', 'aac', 'ogg', 'opus', 'flac', 'amr'].includes(ext) || mime.startsWith('audio/')) {
+    return { label: 'ASR', bg: theme.okSoft, ink: theme.okInk }
+  }
   if (['txt', 'md', 'json', 'csv', 'log', 'yaml', 'yml'].includes(ext) || mime.startsWith('text/')) {
     return { label: 'TXT', bg: theme.kindTextBg, ink: theme.kindTextInk }
   }
@@ -76,6 +88,7 @@ function senderBadge(item: NativeTransferItem): { label: string; isAndroid: bool
 export function TransfersScreen({
   theme,
   configured,
+  namespace,
   items,
   loading,
   error,
@@ -83,8 +96,13 @@ export function TransfersScreen({
   activeOp,
   pendingOversize,
   pendingQueueCount,
+  pendingAsrUris,
+  onSwitchNamespace,
   onRefresh,
   onPickFiles,
+  onStartSendToAsr,
+  onSubmitAsrModal,
+  onDismissAsrModal,
   onDownload,
   onOpenFile,
   onDelete,
@@ -97,6 +115,41 @@ export function TransfersScreen({
 }: TransfersScreenProps) {
   const [detailItem, setDetailItem] = useState<NativeTransferItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<NativeTransferItem | null>(null)
+  const [asrTitle, setAsrTitle] = useState('')
+  const [asrParticipants, setAsrParticipants] = useState('')
+  const [asrSpeakers, setAsrSpeakers] = useState('')
+
+  useEffect(() => {
+    if (!pendingAsrUris) {
+      setAsrTitle('')
+      setAsrParticipants('')
+      setAsrSpeakers('')
+    }
+  }, [pendingAsrUris])
+
+  const submitAsr = () => {
+    if (!pendingAsrUris || pendingAsrUris.length === 0) return
+    const title = asrTitle.trim() || undefined
+    const participants = asrParticipants
+      .split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const parsedSpeakers = Number.parseInt(asrSpeakers.trim(), 10)
+    const speakers = Number.isInteger(parsedSpeakers) && parsedSpeakers >= 1 && parsedSpeakers <= 16
+      ? parsedSpeakers
+      : undefined
+    const hint: TransferAsrHint | undefined =
+      title || participants.length > 0 || speakers !== undefined
+        ? {
+            ...(title ? { title } : {}),
+            ...(participants.length > 0 ? { participants } : {}),
+            ...(speakers !== undefined ? { speakers } : {}),
+          }
+        : undefined
+    onSubmitAsrModal(pendingAsrUris, hint)
+  }
+
+  const isAsrTab = namespace === 'inbox/asr'
 
   const busy = activeOp !== null
   const pct =
@@ -157,6 +210,20 @@ export function TransfersScreen({
               {isUnsupported ? (
                 <View style={[styles.senderPill, { backgroundColor: theme.warnSoft }]}>
                   <Text style={[styles.senderText, { color: theme.warnInk }]}>需升级客户端</Text>
+                </View>
+              ) : null}
+              {item.asrHint?.title ? (
+                <View style={[styles.senderPill, { backgroundColor: theme.accentSoft }]}>
+                  <Text style={[styles.senderText, { color: theme.accent }]}>
+                    标题: {item.asrHint.title}
+                  </Text>
+                </View>
+              ) : null}
+              {item.asrHint?.speakers ? (
+                <View style={[styles.senderPill, { backgroundColor: theme.raised }]}>
+                  <Text style={[styles.senderText, { color: theme.inkSecondary }]}>
+                    {item.asrHint.speakers}人
+                  </Text>
                 </View>
               ) : null}
             </View>
@@ -245,6 +312,23 @@ export function TransfersScreen({
           </Pressable>
 
           <Pressable
+            testID="btn-send-to-asr"
+            accessibilityLabel="btn-send-to-asr"
+            disabled={busy}
+            style={({ pressed }) => [
+              styles.asrBtn,
+              {
+                backgroundColor: theme.okSoft,
+                borderColor: theme.okInk,
+                opacity: busy || pressed ? 0.8 : 1,
+              },
+            ]}
+            onPress={configured ? onStartSendToAsr : onGoSettings}
+          >
+            <Text style={[styles.asrBtnText, { color: theme.okInk }]}>🎙 发去转写</Text>
+          </Pressable>
+
+          <Pressable
             testID="btn-pick-transfer-files"
             accessibilityLabel="btn-pick-transfer-files"
             disabled={busy}
@@ -262,10 +346,46 @@ export function TransfersScreen({
         </View>
       </View>
 
+      {/* Explicit Queue Switcher (transfers vs inbox/asr) */}
+      <View style={[styles.nsBar, { backgroundColor: theme.surface, borderBottomColor: theme.edge }]}>
+        <Pressable
+          testID="tab-ns-transfers"
+          style={[
+            styles.nsPill,
+            {
+              backgroundColor: !isAsrTab ? theme.accentSoft : theme.surfaceSub,
+              borderColor: !isAsrTab ? theme.accentBorder : theme.edge,
+            },
+          ]}
+          onPress={() => onSwitchNamespace('transfers')}
+        >
+          <Text style={[styles.nsPillText, { color: !isAsrTab ? theme.accent : theme.inkSecondary }]}>
+            文件快传
+          </Text>
+        </Pressable>
+        <Pressable
+          testID="tab-ns-asr"
+          style={[
+            styles.nsPill,
+            {
+              backgroundColor: isAsrTab ? theme.okSoft : theme.surfaceSub,
+              borderColor: isAsrTab ? theme.okInk : theme.edge,
+            },
+          ]}
+          onPress={() => onSwitchNamespace('inbox/asr')}
+        >
+          <Text style={[styles.nsPillText, { color: isAsrTab ? theme.okInk : theme.inkSecondary }]}>
+            待转写队列 (inbox/asr)
+          </Text>
+        </Pressable>
+      </View>
+
       {/* Share Hint Strip */}
       <View style={[styles.hintStrip, { backgroundColor: theme.surfaceSub, borderBottomColor: theme.edge }]}>
         <Text style={[styles.hintText, { color: theme.inkSecondary }]}>
-          也可在其他 App 选中文件点「分享 → 发送到 ClipVault」（文档、多选与 ≥10 MB 大图会自动进入这里）。
+          {isAsrTab
+            ? '录音点右上角「🎙 发去转写」或系统分享选「发去转写 (ClipVault)」，将加密送往 ct100 离线转写队列；普通「发送到 ClipVault」不受影响。'
+            : '也可在其他 App 选中文件点「分享 → 发送到 ClipVault」（普通音频也会留在文件快传，不会自动转写）。'}
         </Text>
       </View>
 
@@ -332,7 +452,9 @@ export function TransfersScreen({
           configured ? (
             <View style={styles.listMeta}>
               <Text style={[styles.listMetaText, { color: theme.muted }]}>
-                云端共 {items.length} 个加密文件（独立于剪贴板历史）
+                {isAsrTab
+                  ? `待转写队列共 ${items.length} 条（ct100 消费完成后自动出队）`
+                  : `云端共 ${items.length} 个加密文件（独立于剪贴板历史）`}
               </Text>
               <Text style={[styles.listMetaText, { color: theme.muted }]}>下拉刷新</Text>
             </View>
@@ -483,6 +605,61 @@ export function TransfersScreen({
         </View>
       </Modal>
 
+      {/* Explicit Send-to-ASR Modal */}
+      <Modal
+        visible={pendingAsrUris !== null && pendingAsrUris.length > 0}
+        transparent
+        animationType="fade"
+        onRequestClose={onDismissAsrModal}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.surface, borderColor: theme.edge }]}>
+            <Text style={[styles.modalTitle, { color: theme.ink }]}>
+              发去 ct100 离线转写（共 {pendingAsrUris?.length ?? 0} 个文件）
+            </Text>
+            <Text style={[styles.detailLine, { color: theme.inkSecondary }]}>
+              以下标注信息均为可选项，会随元数据一起端到端加密写入 inbox/asr 队列：
+            </Text>
+            <TextInput
+              style={[styles.input, { color: theme.ink, borderColor: theme.edgeStrong, backgroundColor: theme.surfaceSub }]}
+              placeholder="标题（可选，例如：产品方案对齐）"
+              placeholderTextColor={theme.muted}
+              value={asrTitle}
+              onChangeText={setAsrTitle}
+            />
+            <TextInput
+              style={[styles.input, { color: theme.ink, borderColor: theme.edgeStrong, backgroundColor: theme.surfaceSub }]}
+              placeholder="参与人（可选，逗号分隔，例如：我,张三）"
+              placeholderTextColor={theme.muted}
+              value={asrParticipants}
+              onChangeText={setAsrParticipants}
+            />
+            <TextInput
+              style={[styles.input, { color: theme.ink, borderColor: theme.edgeStrong, backgroundColor: theme.surfaceSub }]}
+              placeholder="说话人数（可选，1-16，留空默认自动）"
+              placeholderTextColor={theme.muted}
+              keyboardType="number-pad"
+              value={asrSpeakers}
+              onChangeText={setAsrSpeakers}
+            />
+            <View style={styles.modalBtnRow}>
+              <Pressable
+                style={[styles.modalOutlineBtn, { borderColor: theme.edgeStrong }]}
+                onPress={onDismissAsrModal}
+              >
+                <Text style={[styles.modalOutlineText, { color: theme.inkSecondary }]}>取消</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalPrimaryBtn, { backgroundColor: theme.accent }]}
+                onPress={submitAsr}
+              >
+                <Text style={styles.modalPrimaryText}>确认发去转写</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Confirm Delete From Cloud Modal */}
       <Modal
         visible={deleteTarget !== null}
@@ -550,12 +727,44 @@ const styles = StyleSheet.create({
   },
   sendBtn: {
     height: 34,
-    paddingHorizontal: 13,
+    paddingHorizontal: 12,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendBtnText: { color: '#ffffff', fontSize: 12.5, fontWeight: '700' },
+  asrBtn: {
+    height: 34,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  asrBtnText: { fontSize: 12, fontWeight: '700' },
+  nsBar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  nsPill: {
+    flex: 1,
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nsPillText: { fontSize: 12.5, fontWeight: '700' },
+  input: {
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 13,
+  },
   hintStrip: {
     paddingHorizontal: 14,
     paddingVertical: 7,

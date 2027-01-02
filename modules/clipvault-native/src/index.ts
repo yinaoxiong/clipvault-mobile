@@ -32,6 +32,14 @@ export interface NativeTestResult {
   keyBase64?: string
 }
 
+export type TransferNamespace = 'transfers' | 'inbox/asr'
+
+export interface TransferAsrHint {
+  title?: string
+  participants?: string[]
+  speakers?: number
+}
+
 export interface NativeTransferItem {
   id: string
   version: number
@@ -44,6 +52,7 @@ export interface NativeTransferItem {
   createdAt: number
   senderDeviceId: string
   senderLabel: string
+  asrHint?: TransferAsrHint
   unsupportedLayout?: boolean
 }
 
@@ -53,6 +62,8 @@ export interface NativeTransferSoftLimitNotice {
   fileName: string
   size: number
   limitBytes: number
+  namespace?: TransferNamespace
+  asrHint?: TransferAsrHint
 }
 
 export interface NativeTransferUploadResult {
@@ -81,6 +92,7 @@ export interface NativeTransferProgressEvent {
 export interface NativePendingSharedFile {
   uriString: string
   mimeType?: string
+  namespace?: TransferNamespace
 }
 
 export interface ClipVaultNativeBridge {
@@ -109,12 +121,26 @@ export interface ClipVaultNativeBridge {
   // Encrypted file transfer (CVF1)
   getTransferSoftLimitBytes(): Promise<number>
   setTransferSoftLimitBytes(limitBytes: number): Promise<boolean>
-  listTransfers(forceSweep: boolean): Promise<NativeTransferItem[]>
+  listTransfers(forceSweep: boolean, namespace: TransferNamespace): Promise<NativeTransferItem[]>
   pickTransferFiles(): Promise<string[]>
-  uploadTransferUri(uriString: string, allowOversize: boolean, opId: string): Promise<NativeTransferUploadResult>
-  downloadTransferToDownloads(id: string, opId: string): Promise<NativeTransferDownloadResult>
-  openTransferFile(id: string, opId: string): Promise<{ opened: boolean; fileName: string }>
-  deleteTransfer(id: string): Promise<boolean>
+  uploadTransferUri(
+    uriString: string,
+    allowOversize: boolean,
+    opId: string,
+    namespace: TransferNamespace,
+    asrHintJson: string,
+  ): Promise<NativeTransferUploadResult>
+  downloadTransferToDownloads(
+    id: string,
+    opId: string,
+    namespace: TransferNamespace,
+  ): Promise<NativeTransferDownloadResult>
+  openTransferFile(
+    id: string,
+    opId: string,
+    namespace: TransferNamespace,
+  ): Promise<{ opened: boolean; fileName: string }>
+  deleteTransfer(id: string, namespace: TransferNamespace): Promise<boolean>
   cancelTransfer(opId: string | null): Promise<boolean>
   drainPendingSharedFiles(): Promise<NativePendingSharedFile[]>
   addListener?(

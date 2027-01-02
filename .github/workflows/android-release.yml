@@ -100,6 +100,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload non-secret Kotlin transfer interop test artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kotlin-transfer-interop-out
+          path: modules/clipvault-native/android/build/kotlin-transfer-interop-out
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build unsigned arm64-v8a release APK (zero signing secrets in build step)
         working-directory: android
         run: |
