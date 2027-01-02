@@ -237,28 +237,7 @@ function ClipVaultRoot() {
       transfersCtrl.handleVaultSaltChanged()
     })
 
-    const handleStartSendToAsr = useCallback(async () => {
-    const ctrl = transfersControllerRef.current
-    if (!ctrl) return
-    const uris = await ctrl.pickFiles()
-    if (uris.length > 0) {
-      setPendingAsrUris(uris)
-    }
-  }, [])
-
-  const handleSubmitAsrModal = useCallback((uris: string[], hint?: TransferAsrHint) => {
-    setPendingAsrUris(null)
-    const ctrl = transfersControllerRef.current
-    if (!ctrl) return
-    ctrl.setNamespace('inbox/asr', false)
-    void ctrl.enqueueUploadUris(uris, 'inbox/asr', hint)
-  }, [])
-
-  const handleSwitchNamespace = useCallback((ns: TransferNamespace) => {
-    transfersControllerRef.current?.setNamespace(ns, true)
-  }, [])
-
-  return () => {
+    return () => {
       progressSub?.remove()
       pendingShareSub?.remove()
       vaultChangedSub?.remove()
@@ -285,28 +264,7 @@ function ClipVaultRoot() {
         void drainSharedTransfers()
       }
     })
-    const handleStartSendToAsr = useCallback(async () => {
-    const ctrl = transfersControllerRef.current
-    if (!ctrl) return
-    const uris = await ctrl.pickFiles()
-    if (uris.length > 0) {
-      setPendingAsrUris(uris)
-    }
-  }, [])
-
-  const handleSubmitAsrModal = useCallback((uris: string[], hint?: TransferAsrHint) => {
-    setPendingAsrUris(null)
-    const ctrl = transfersControllerRef.current
-    if (!ctrl) return
-    ctrl.setNamespace('inbox/asr', false)
-    void ctrl.enqueueUploadUris(uris, 'inbox/asr', hint)
-  }, [])
-
-  const handleSwitchNamespace = useCallback((ns: TransferNamespace) => {
-    transfersControllerRef.current?.setNamespace(ns, true)
-  }, [])
-
-  return () => sub.remove()
+    return () => sub.remove()
   }, [drainSharedTransfers])
 
   // Auto-load transfer list the first time user opens the Transfers tab when configured
