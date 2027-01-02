@@ -188,6 +188,13 @@ jobs:
           npm ci --omit=dev --ignore-scripts --no-fund --no-audit
           node -e "for (const name of Object.keys(require('./package.json').dependencies)) require.resolve(name)"
 
+      - name: Prepare standalone sdkmanager for installed package checks
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o sdk-audit.zip
+          echo '4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  sdk-audit.zip' | sha256sum -c -
+          unzip -q sdk-audit.zip -d sdk-audit
+
       - name: Install Maestro and remove stale SDK command line tools
         env:
           GH_TOKEN: ${{ github.token }}

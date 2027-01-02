@@ -8,9 +8,17 @@ if [[ "$1" == test ]]; then
 fi
 
 # The runner can continue after a failed pre-launch hook. Assert twice.
-version=$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version)
+latest="$ANDROID_HOME/cmdline-tools/latest"
+grep -Fx 'Pkg.Revision=23.0' "$latest/source.properties"
+echo "cmdline-tools 23 launcher: $("$latest/bin/sdkmanager" --version)"
+# 23.0's launcher reports the Android CLI version (1.x). Independently check
+# this SDK and system image using Google's last standalone sdkmanager.
+manager="$RUNNER_TEMP/sdk-audit/cmdline-tools/bin/sdkmanager"
+version=$("$manager" --version)
 echo "sdkmanager $version"
 [[ "$version" =~ ^([0-9]+) ]] && (( BASH_REMATCH[1] >= 22 )) || exit 1
+"$manager" --sdk_root="$ANDROID_HOME" --list_installed > "$logs/installed.txt"
+grep -F 'system-images;android-37.0;google_apis_ps16k;x86_64' "$logs/installed.txt"
 grep -Fx 'target=android-37.0' "$ANDROID_AVD_HOME/clipvault17.ini"
 if [[ "$1" == preflight ]]; then exit 0; fi
 
