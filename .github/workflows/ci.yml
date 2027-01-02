@@ -168,6 +168,26 @@ jobs:
           bash current/scripts/ci/build-emulator-apk.sh current current
           bash current/scripts/ci/sign-emulator-apks.sh
 
+      # This source commit ships compiled CommonJS, but unlike the release tag it
+      # does not bundle @actions/core. Use only its own locked runtime dependencies.
+      - name: Check out the matching emulator runner lockfile
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ReactiveCircus/android-emulator-runner
+          ref: bc6881294d70f2a1aaa232c6811e34c993376731
+          path: runner-deps
+          persist-credentials: false
+          sparse-checkout: |
+            package.json
+            package-lock.json
+          sparse-checkout-cone-mode: false
+
+      - name: Install emulator runner dependencies without lifecycle scripts
+        working-directory: runner-deps
+        run: |
+          npm ci --omit=dev --ignore-scripts --no-fund --no-audit
+          node -e "for (const name of Object.keys(require('./package.json').dependencies)) require.resolve(name)"
+
       - name: Install Maestro and remove stale SDK command line tools
         env:
           GH_TOKEN: ${{ github.token }}
@@ -189,6 +209,8 @@ jobs:
       - name: Android 17 KVM smoke and in-place upgrade
         id: emulator
         continue-on-error: true
+        env:
+          NODE_PATH: ${{ github.workspace }}/runner-deps/node_modules
         uses: ReactiveCircus/android-emulator-runner@bc6881294d70f2a1aaa232c6811e34c993376731
         with:
           api-level: '37.0'
@@ -214,6 +236,8 @@ jobs:
 
       - name: Retry Android 17 startup once
         if: success() && steps.emulator.outcome == 'failure'
+        env:
+          NODE_PATH: ${{ github.workspace }}/runner-deps/node_modules
         uses: ReactiveCircus/android-emulator-runner@bc6881294d70f2a1aaa232c6811e34c993376731
         with:
           api-level: '37.0'
