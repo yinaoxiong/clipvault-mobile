@@ -1,0 +1,240 @@
+name: ClipVault CI
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '**.ts'
+      - '**.tsx'
+      - '**.js'
+      - '**.mjs'
+      - '**.json'
+      - 'modules/**'
+      - 'assets/**'
+      - 'fixtures/**'
+      - 'plugins/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'e2e/**'
+      - '.github/workflows/**'
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+      - run: npm run check
+
+  kotlin-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+
+      - run: npm ci
+      - name: Generate Android project with Expo Prebuild
+        env:
+          CI: '1'
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Run Kotlin native unit tests and export interop ciphertexts
+        working-directory: android
+        run: ./gradlew :clipvault-native:testReleaseUnitTest --no-daemon --max-workers=2 -Dorg.gradle.parallel=false
+
+      - name: Verify Kotlin interop ciphertexts with Mobile TS Pull engine
+        run: node scripts/verify-kotlin-interop-ts.mjs
+
+      - name: Upload non-secret Kotlin interop test artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kotlin-interop-out
+          path: modules/clipvault-native/android/build/kotlin-interop-out
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload non-secret Kotlin transfer interop test artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kotlin-transfer-interop-out
+          path: modules/clipvault-native/android/build/kotlin-transfer-interop-out
+          if-no-files-found: error
+          retention-days: 14
+
+  android-emulator-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '120000'
+      CI: '1'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          path: current
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: current/package-lock.json
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -w /dev/kvm
+          df -h /
+
+      - name: Restore unsigned baseline only
+        id: baseline
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          key: clipvault-b4cb38d-x86_64-unsigned-v1
+          path: ${{ runner.temp }}/v0.2.0-x86_64-unsigned.apk
+
+      - name: Checkout v0.2.0 separately
+        if: steps.baseline.outputs.cache-hit != 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: v0.2.0
+          path: baseline
+          persist-credentials: false
+
+      - name: Build unsigned v0.2.0 x86_64 APK
+        if: steps.baseline.outputs.cache-hit != 'true'
+        run: |
+          test "$(git -C baseline rev-parse HEAD)" = b4cb38dca4435f4d6de3e45d095154de9e543a10
+          bash current/scripts/ci/build-emulator-apk.sh baseline v0.2.0
+
+      - name: Cache only unsigned v0.2.0 APK
+        if: steps.baseline.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          key: clipvault-b4cb38d-x86_64-unsigned-v1
+          path: ${{ runner.temp }}/v0.2.0-x86_64-unsigned.apk
+
+      - name: Build current x86_64 APK and sign both with one disposable test key
+        run: |
+          bash current/scripts/ci/build-emulator-apk.sh current current
+          bash current/scripts/ci/sign-emulator-apks.sh
+
+      - name: Install Maestro and remove stale SDK command line tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download cli-2.14.0 --repo mobile-dev-inc/maestro --pattern maestro.zip
+          echo '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip' | sha256sum -c -
+          unzip -q maestro.zip
+          chmod +x maestro/bin/maestro
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+          maestro/bin/maestro --version
+          # Ensure the pinned runner installs cmdline-tools 23 under latest, not latest-2.
+          test -n "$ANDROID_HOME" && test -d "$ANDROID_HOME/platform-tools"
+          rm -rf "$ANDROID_HOME/cmdline-tools"
+          test ! -e "$ANDROID_HOME/cmdline-tools"
+          echo 'Removed stale cmdline-tools'
+          df -h /
+
+      - name: Android 17 KVM smoke and in-place upgrade
+        id: emulator
+        continue-on-error: true
+        uses: ReactiveCircus/android-emulator-runner@bc6881294d70f2a1aaa232c6811e34c993376731
+        with:
+          api-level: '37.0'
+          target: google_apis_ps16k
+          arch: x86_64
+          profile: pixel_6
+          avd-name: clipvault17
+          ram-size: 3072M
+          disable-spellchecker: true
+          enable-hw-keyboard: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -no-metrics
+          pre-emulator-launch-script: bash current/scripts/ci/android-smoke.sh preflight
+          script: bash current/scripts/ci/android-smoke.sh test
+
+      - name: Only retry failures before the test script starts (input service race)
+        if: steps.emulator.outcome == 'failure'
+        run: |
+          if test -e "$RUNNER_TEMP/smoke-started"; then
+            echo "The emulator reached the test script. Do not retry test failures." >&2
+            exit 1
+          fi
+          echo "Retrying emulator startup once"
+
+      - name: Retry Android 17 startup once
+        if: success() && steps.emulator.outcome == 'failure'
+        uses: ReactiveCircus/android-emulator-runner@bc6881294d70f2a1aaa232c6811e34c993376731
+        with:
+          api-level: '37.0'
+          target: google_apis_ps16k
+          arch: x86_64
+          profile: pixel_6
+          avd-name: clipvault17
+          ram-size: 3072M
+          disable-spellchecker: true
+          enable-hw-keyboard: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -no-metrics
+          pre-emulator-launch-script: bash current/scripts/ci/android-smoke.sh preflight
+          script: bash current/scripts/ci/android-smoke.sh test
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-smoke-failure
+          path: |
+            ${{ runner.temp }}/smoke-logs
+            ~/.maestro/tests
+          if-no-files-found: warn
+          retention-days: 5

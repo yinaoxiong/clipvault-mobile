@@ -1,0 +1,9 @@
+appId: com.yinaoxiong.clipvault
+---
+- extendedWaitUntil:
+    visible:
+      id: "tab-history"
+    timeout: 45000
+- extendedWaitUntil:
+    visible: ".*ClipVaultUpgrade17.*"
+    timeout: 45000

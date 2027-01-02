@@ -1,0 +1,18 @@
+appId: com.yinaoxiong.clipvault
+---
+- extendedWaitUntil:
+    visible:
+      id: "asr-title"
+    timeout: 45000
+- tapOn:
+    id: "asr-title"
+- inputText: "SmokeASR17"
+- hideKeyboard
+- tapOn:
+    id: "btn-confirm-asr"
+- assertNotVisible:
+    id: "asr-title"
+- extendedWaitUntil:
+    visible:
+      id: "tab-ns-asr"
+    timeout: 45000

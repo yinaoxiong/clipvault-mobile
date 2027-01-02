@@ -59,7 +59,7 @@ npm run android:build-local
 
 ## 独立临时 Android 15 模拟器冒烟测试
 
-若本机已有只读 Android 15 x86_64 SDK（通过 `--sdk` 或环境变量 `CLIPVAULT_ANDROID_SDK` / `ANDROID_HOME` 指定），可用以下方式先编出 `x86_64` 签名包，再在 `/tmp/clipvault-avd-*` 独立临时 AVD 上跑完冷启动与回环 WebDAV 冒烟（自动清理临时 AVD，不触碰本机其他 AVD，也不会执行 `adb kill-server`）：
+先安装 Maestro CLI（CI 使用 2.14.0）和 Node.js 22.13 以上版本。若本机已有只读 Android 15 x86_64 SDK（通过 `--sdk` 或环境变量 `CLIPVAULT_ANDROID_SDK` / `ANDROID_HOME` 指定），可用以下方式先编出 `x86_64` 签名包，再在 `/tmp/clipvault-avd-*` 独立临时 AVD 上跑完冷启动与回环 WebDAV 冒烟（自动清理临时 AVD，不触碰本机其他 AVD，也不会执行 `adb kill-server`）：
 
 ```bash
 node scripts/build-android-local.mjs --arch x86_64 --out /tmp/clipvault-local-out
@@ -67,9 +67,17 @@ node scripts/smoke-android-emulator.mjs --apk /tmp/clipvault-local-out/clipvault
 rm -rf /tmp/clipvault-local-out
 ```
 
+## 日常检查与 Android 17 测试
+
+在仓库根目录运行 `npm ci && npm run check`。检查依次执行 TypeScript、Hooks ESLint、Vitest 3 和独立的 Jest 29 组件测试。RNTL 13 与 jest-expo 共用 React 19.2.3 对应的渲染器。
+
+分支代码推送、PR 和手动触发会运行 `.github/workflows/ci.yml`。三个任务分别检查 JS、运行 Kotlin JVM 单测和互操作校验、启动 Android 17 模拟器。模拟器使用 KVM 和 16 KiB 页，旧版与当前版 x86_64 APK 用同一张临时证书签名。Maestro 通过 adb reverse 访问仅监听 127.0.0.1 的测试 WebDAV，检查覆装前后的历史记录、密钥持久化和分享上传。失败时查看 android-smoke-failure 中的 logcat 与截图。
+
+发布工作流复用上述检查，全部通过后才会构建并签名 arm64 APK。生产签名密钥只传给最后的签名步骤。
+
 ## GitHub Actions 自动构建与发布
 
-`.github/workflows/android-release.yml` 仅在以下两种情况触发（普通推送 `main` 不会消耗构建额度）：
+`.github/workflows/android-release.yml` 仅在以下两种情况触发：
 
 - 推送语义化版本标签 `v*.*.*`：自动完成单测、Kotlin 互操作核验、无私钥构建、16 KiB 页对齐签名、证书指纹比对、权限检查，并发布 GitHub Release（附带签名 APK 与 `SHA256SUMS.txt`）。
 - 手动触发 `workflow_dispatch`：默认 `publish=false`（仅产签名 Artifact 不发 Release）；传入 `publish=true` 时同步发布 Release。

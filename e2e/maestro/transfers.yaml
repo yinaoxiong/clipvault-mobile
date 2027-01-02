@@ -1,0 +1,20 @@
+appId: com.yinaoxiong.clipvault
+---
+- tapOn:
+    id: "tab-transfers"
+- extendedWaitUntil:
+    visible:
+      id: "tab-ns-asr"
+    timeout: 45000
+- tapOn:
+    id: "tab-ns-asr"
+- extendedWaitUntil:
+    visible:
+      id: "btn-send-to-asr"
+    timeout: 45000
+- tapOn:
+    id: "tab-ns-transfers"
+- extendedWaitUntil:
+    visible:
+      id: "btn-pick-transfer-files"
+    timeout: 45000
