@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, jest } from '@jest/globals'
-import { cleanup, fireEvent, fireEventAsync, renderAsync, screen, waitFor } from '@testing-library/react-native'
+import { act, cleanup, fireEvent, fireEventAsync, renderAsync, screen, waitFor } from '@testing-library/react-native'
 import App from '../../App'
 import { clipVaultNative as bridge, eventNames } from '../../modules/clipvault-native/mocks/ClipVaultNative'
 import { MobileClipboardStore } from '../../src/core/storage'
@@ -109,4 +109,69 @@ it('routes the same audio URI to transfers or ASR only after explicit confirmati
   expect(JSON.parse(json)).toEqual({ title: 'Meeting', participants: ['Ada', 'Lin'], speakers: 2 })
   await press('tab-ns-transfers')
   await waitFor(() => expect(list).toHaveBeenLastCalledWith(false, 'transfers'))
+})
+
+async function openTransfers() {
+  jest.spyOn(bridge, 'getSyncConfig').mockResolvedValue(JSON.stringify(config))
+  const listen = jest.spyOn(bridge, 'addListener')
+  await mountApp()
+  await press('tab-transfers')
+  const pending = listen.mock.calls.find(([name]) => name === 'onPendingSharedFiles')![1]
+  return async (uriString: string) => {
+    jest.mocked(bridge.drainPendingSharedFiles).mockResolvedValueOnce([{ uriString, namespace: 'inbox/asr' }])
+    await act(async () => { pending({ ts: 1 }) })
+    await screen.findByTestId('asr-title')
+  }
+}
+
+it.each(['confirm', 'cancel'])('keeps a second share separate when we %s the first batch', async action => {
+  const first = 'content://media/external/audio/media/101'
+  const second = 'content://media/external/audio/media/102'
+  jest.spyOn(bridge, 'pickTransferFiles').mockResolvedValue([first])
+  const upload = jest.spyOn(bridge, 'uploadTransferUri').mockResolvedValue({})
+  const share = await openTransfers()
+  await press('btn-send-to-asr')
+  input('asr-title', 'First title')
+  input('asr-participants', 'Ada')
+  input('asr-speakers', '1')
+  await share(second)
+  expect(screen.getByTestId('asr-title').props.value).toBe('First title')
+  expect(upload).not.toHaveBeenCalled()
+  if (action === 'confirm') {
+    await press('btn-confirm-asr')
+    expect(upload).toHaveBeenCalledWith(first, false, expect.any(String), 'inbox/asr',
+      JSON.stringify({ title: 'First title', participants: ['Ada'], speakers: 1 }))
+  } else {
+    await fireEventAsync.press(screen.getByText('取消'))
+  }
+  expect(upload).toHaveBeenCalledTimes(action === 'confirm' ? 1 : 0)
+  for (const field of ['asr-title', 'asr-participants', 'asr-speakers']) {
+    expect(screen.getByTestId(field).props.value).toBe('')
+  }
+  await press('btn-confirm-asr')
+  expect(upload).toHaveBeenLastCalledWith(second, false, expect.any(String), 'inbox/asr', '')
+  expect(upload).toHaveBeenCalledTimes(action === 'confirm' ? 2 : 1)
+  expect(screen.queryByTestId('asr-title')).toBeNull()
+})
+
+it.each(['delete', 'detail'])('closes a stale %s dialog when an ASR share changes the target', async action => {
+  jest.spyOn(bridge, 'listTransfers').mockResolvedValueOnce([{
+    id: '1'.repeat(32), version: 1, layout: 'single', name: 'ordinary.wav', size: 1024,
+    mime: 'audio/wav', sha256: '2'.repeat(64), chunkSize: 65536, createdAt: 1,
+    senderDeviceId: 'desktop', senderLabel: 'Desktop',
+  }])
+  const remove = jest.spyOn(bridge, 'deleteTransfer')
+  const download = jest.spyOn(bridge, 'downloadTransferToDownloads')
+  const open = jest.spyOn(bridge, 'openTransferFile')
+  const share = await openTransfers()
+  const isDelete = action === 'delete'
+  const dialog = isDelete ? '确认删云端' : '保存到下载'
+  await fireEventAsync.press(await screen.findByText(isDelete ? '删云端' : 'ordinary.wav'), { stopPropagation() {} })
+  expect(screen.getByText(dialog)).toBeTruthy()
+  await share('content://media/external/audio/media/103')
+  await fireEventAsync.press(screen.getByText('取消'))
+  expect(screen.queryByText(dialog)).toBeNull()
+  expect(remove).not.toHaveBeenCalled()
+  expect(download).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
 })

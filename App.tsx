@@ -35,6 +35,11 @@ import {
 } from './src/ui/transfers-controller'
 import { TransfersScreen } from './src/ui/TransfersScreen'
 
+interface AsrBatch {
+  id: number
+  uris: string[]
+}
+
 type ActiveTab = 'history' | 'transfers' | 'settings'
 
 function ClipVaultRoot() {
@@ -72,7 +77,9 @@ function ClipVaultRoot() {
     pendingOversize: null,
     pendingQueueCount: 0,
   })
-  const [pendingAsrUris, setPendingAsrUris] = useState<string[] | null>(null)
+  const asrQueue = useRef<AsrBatch[]>([])
+  const nextBatchId = useRef(0)
+  const [pendingBatch, setPendingBatch] = useState<AsrBatch | null>(null)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: 'unconfigured' })
   const [sendingClipboard, setSendingClipboard] = useState(false)
   const [selectedItem, setSelectedItem] = useState<StoredClip | null>(null)
@@ -98,6 +105,14 @@ function ClipVaultRoot() {
     return storeRef.current
   }, [])
 
+  // A picker result and a later Android share need independent confirmations.
+  const queueAsrBatch = useCallback((uris: string[]) => {
+    if (!uris.length) return
+    const batch = { id: ++nextBatchId.current, uris }
+    asrQueue.current.push(batch)
+    if (asrQueue.current.length === 1) setPendingBatch(batch)
+  }, [])
+
   const drainSharedTransfers = useCallback(async () => {
     if (!clipVaultNative || !configReadyRef.current) return
     try {
@@ -116,12 +131,12 @@ function ClipVaultRoot() {
       }
       if (asrUris.length > 0) {
         transfersControllerRef.current?.setNamespace('inbox/asr', true)
-        setPendingAsrUris(asrUris)
+        queueAsrBatch(asrUris)
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '读取系统分享文件失败')
     }
-  }, [showToast])
+  }, [queueAsrBatch, showToast])
 
   const warmThumbnails = useCallback((visibleItems: StoredClip[]) => {
     if (!clipVaultNative) return
@@ -451,19 +466,25 @@ function ClipVaultRoot() {
   const handleStartSendToAsr = useCallback(async () => {
     const ctrl = transfersControllerRef.current
     if (!ctrl) return
-    const uris = await ctrl.pickFiles()
-    if (uris.length > 0) {
-      setPendingAsrUris(uris)
-    }
-  }, [])
+    queueAsrBatch(await ctrl.pickFiles())
+  }, [queueAsrBatch])
 
-  const handleSubmitAsrModal = useCallback((uris: string[], hint?: TransferAsrHint) => {
-    setPendingAsrUris(null)
+  function finishAsrBatch(submit: boolean, hint?: TransferAsrHint) {
+    if (!pendingBatch || asrQueue.current[0] !== pendingBatch) return
+    asrQueue.current.shift()
+    setPendingBatch(asrQueue.current[0] ?? null)
+    if (!submit) return
     const ctrl = transfersControllerRef.current
     if (!ctrl) return
     ctrl.setNamespace('inbox/asr', false)
-    void ctrl.enqueueUploadUris(uris, 'inbox/asr', hint)
-  }, [])
+    void ctrl.enqueueUploadUris(pendingBatch.uris, 'inbox/asr', hint)
+  }
+
+  // A native share can switch the controller before React commits the new screen.
+  function currentTransferList() {
+    const ctrl = transfersControllerRef.current
+    return ctrl?.getState().namespace === transfersState.namespace ? ctrl : null
+  }
 
   const handleSwitchNamespace = useCallback((ns: TransferNamespace) => {
     transfersControllerRef.current?.setNamespace(ns, true)
@@ -499,6 +520,8 @@ function ClipVaultRoot() {
           />
         ) : tab === 'transfers' ? (
           <TransfersScreen
+            // Discard old item dialogs on namespace changes and reset the form only for a new batch.
+            key={pendingBatch?.id ?? transfersState.namespace}
             theme={theme}
             configured={savedConfig !== null}
             namespace={transfersState.namespace}
@@ -509,16 +532,16 @@ function ClipVaultRoot() {
             activeOp={transfersState.activeOp}
             pendingOversize={transfersState.pendingOversize}
             pendingQueueCount={transfersState.pendingQueueCount}
-            pendingAsrUris={pendingAsrUris}
+            pendingAsrUris={pendingBatch?.uris ?? null}
             onSwitchNamespace={handleSwitchNamespace}
             onRefresh={() => void transfersControllerRef.current?.refresh(true)}
             onPickFiles={() => void transfersControllerRef.current?.pickAndUpload('transfers')}
             onStartSendToAsr={() => void handleStartSendToAsr()}
-            onSubmitAsrModal={handleSubmitAsrModal}
-            onDismissAsrModal={() => setPendingAsrUris(null)}
-            onDownload={(item) => void transfersControllerRef.current?.downloadToDownloads(item)}
-            onOpenFile={(item) => void transfersControllerRef.current?.openFile(item)}
-            onDelete={(id) => void transfersControllerRef.current?.deleteTransfer(id)}
+            onSubmitAsrModal={(_uris, hint) => finishAsrBatch(true, hint)}
+            onDismissAsrModal={() => finishAsrBatch(false)}
+            onDownload={(item) => void currentTransferList()?.downloadToDownloads(item)}
+            onOpenFile={(item) => void currentTransferList()?.openFile(item)}
+            onDelete={(id) => void currentTransferList()?.deleteTransfer(id)}
             onCancelActive={() => void transfersControllerRef.current?.cancelActive()}
             onConfirmOversize={() => void transfersControllerRef.current?.confirmPendingOversize()}
             onSkipOversize={() => void transfersControllerRef.current?.skipPendingOversize()}
