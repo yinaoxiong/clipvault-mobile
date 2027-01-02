@@ -14,11 +14,12 @@ echo "cmdline-tools 23 launcher: $("$latest/bin/sdkmanager" --version)"
 # 23.0's launcher reports the Android CLI version (1.x). Independently check
 # this SDK and system image using Google's last standalone sdkmanager.
 manager="$RUNNER_TEMP/sdk-audit/cmdline-tools/bin/sdkmanager"
-version=$("$manager" --version)
+version=$("$manager" --sdk_root="$ANDROID_HOME" --version)
 echo "sdkmanager $version"
 [[ "$version" =~ ^([0-9]+) ]] && (( BASH_REMATCH[1] >= 22 )) || exit 1
 "$manager" --sdk_root="$ANDROID_HOME" --list_installed > "$logs/installed.txt"
 grep -F 'system-images;android-37.0;google_apis_ps16k;x86_64' "$logs/installed.txt"
+cat "$ANDROID_AVD_HOME/clipvault17.ini"
 grep -Fx 'target=android-37.0' "$ANDROID_AVD_HOME/clipvault17.ini"
 if [[ "$1" == preflight ]]; then exit 0; fi
 
@@ -28,6 +29,8 @@ for _ in {1..90}; do
 done
 adb shell service check input | grep 'input: found'
 test "$(adb shell getprop ro.build.version.sdk)" = 37
+adb shell getprop ro.build.version.sdk
+adb shell getconf PAGE_SIZE
 test "$(adb shell getconf PAGE_SIZE)" = 16384
 echo 'Android 17 google_apis_ps16k x86_64 PAGE_SIZE=16384'
 adb shell settings put system screen_off_timeout 1800000
