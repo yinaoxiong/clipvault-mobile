@@ -9,7 +9,8 @@
     "test": "vitest run --config vitest.config.ts",
     "test:desktop-interop": "vitest run --config vitest.interop.config.ts",
     "export:golden-vectors": "node scripts/export-golden-vectors.mjs",
-    "android:build-local": "node scripts/build-android-local.mjs"
+    "android:build-local": "node scripts/build-android-local.mjs",
+    "lint": "eslint App.tsx src modules/clipvault-native/src"
   },
   "dependencies": {
     "expo": "57.0.34",
@@ -26,8 +27,11 @@
     "@expo/config-plugins": "57.0.10",
     "@types/node": "^22.15.0",
     "@types/react": "~19.2.2",
+    "@typescript-eslint/parser": "^8.79.0",
     "babel-preset-expo": "57.0.16",
     "esbuild": "^0.25.0",
+    "eslint": "^9",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "typescript": "~5.9.2",
     "vitest": "^3.2.4"
   }

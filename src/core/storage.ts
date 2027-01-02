@@ -119,7 +119,14 @@ function rowToClip(row: Record<string, unknown>): StoredClip {
 
 export class MobileClipboardStore {
   constructor(private readonly db: SqlDriver) {
-    this.db.exec(SCHEMA_SQL)
+    const version = db.get<{ user_version: number }>('PRAGMA user_version')?.user_version
+    if (version === 1) return
+    if (version !== 0) throw new Error('Unsupported clipboard database version: ' + version)
+    // Fresh installs and unversioned v0.2.0 databases share this idempotent migration.
+    db.withTransaction(() => {
+      db.exec(SCHEMA_SQL)
+      db.exec('PRAGMA user_version = 1')
+    })
   }
 
   private existingRevision(id: string): { kind: 'item' | 'tombstone'; rev: Revision } | undefined {
