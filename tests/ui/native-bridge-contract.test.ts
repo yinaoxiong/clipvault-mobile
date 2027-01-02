@@ -1,3 +1,4 @@
+import { clipVaultNative, eventNames as mockEvents } from '../../modules/clipvault-native/mocks/ClipVaultNative'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
@@ -97,4 +98,10 @@ it('compares bridge map keys including delegated results and nested transfer met
   for (const match of native.matchAll(/pending\.promise\.resolve\(\s*mapOf\(([\s\S]*?)\),\s*\)/g)) {
     matchKeys(match[1], fields('NativeTransferDownloadResult'), 'SAF result')
   }
+})
+
+it('keeps the mock API and events identical to the native interface', () => {
+  expect(Object.keys(clipVaultNative).sort()).toEqual(methods.map(m => m.name.getText()).sort())
+  expect([...mockEvents].sort()).toEqual(eventNames)
+  for (const event of mockEvents) clipVaultNative.addListener(event, () => {}).remove()
 })

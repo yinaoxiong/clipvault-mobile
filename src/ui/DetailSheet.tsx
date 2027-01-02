@@ -121,6 +121,7 @@ export function DetailSheet({
             <Pressable
               style={[styles.closeBtn, { backgroundColor: theme.raised, borderColor: theme.edge }]}
               onPress={onClose}
+              testID="btn-close-detail"
               accessibilityLabel="关闭详情"
             >
               <Text style={{ color: theme.inkSecondary, fontSize: 13, fontWeight: '700' }}>✕</Text>

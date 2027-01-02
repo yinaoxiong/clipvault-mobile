@@ -622,6 +622,7 @@ export function TransfersScreen({
             </Text>
             <TextInput
               style={[styles.input, { color: theme.ink, borderColor: theme.edgeStrong, backgroundColor: theme.surfaceSub }]}
+              testID="asr-title"
               placeholder="标题（可选，例如：产品方案对齐）"
               placeholderTextColor={theme.muted}
               value={asrTitle}
@@ -629,6 +630,7 @@ export function TransfersScreen({
             />
             <TextInput
               style={[styles.input, { color: theme.ink, borderColor: theme.edgeStrong, backgroundColor: theme.surfaceSub }]}
+              testID="asr-participants"
               placeholder="参与人（可选，逗号分隔，例如：我,张三）"
               placeholderTextColor={theme.muted}
               value={asrParticipants}
@@ -636,6 +638,7 @@ export function TransfersScreen({
             />
             <TextInput
               style={[styles.input, { color: theme.ink, borderColor: theme.edgeStrong, backgroundColor: theme.surfaceSub }]}
+              testID="asr-speakers"
               placeholder="说话人数（可选，1-16，留空默认自动）"
               placeholderTextColor={theme.muted}
               keyboardType="number-pad"
@@ -651,6 +654,7 @@ export function TransfersScreen({
               </Pressable>
               <Pressable
                 style={[styles.modalPrimaryBtn, { backgroundColor: theme.accent }]}
+                testID="btn-confirm-asr"
                 onPress={submitAsr}
               >
                 <Text style={styles.modalPrimaryText}>确认发去转写</Text>

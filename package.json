@@ -10,7 +10,9 @@
     "test:desktop-interop": "vitest run --config vitest.interop.config.ts",
     "export:golden-vectors": "node scripts/export-golden-vectors.mjs",
     "android:build-local": "node scripts/build-android-local.mjs",
-    "lint": "eslint App.tsx src modules/clipvault-native/src"
+    "lint": "eslint App.tsx src modules/clipvault-native/src",
+    "test:ui": "jest --runInBand",
+    "check": "npm run typecheck && npm run lint && npm test && npm run test:ui"
   },
   "dependencies": {
     "expo": "57.0.34",
@@ -25,6 +27,9 @@
   "devDependencies": {
     "@babel/core": "^7.28.0",
     "@expo/config-plugins": "57.0.10",
+    "@jest/globals": "^29.7.0",
+    "@react-native/jest-preset": "0.86.3",
+    "@testing-library/react-native": "^13.3.3",
     "@types/node": "^22.15.0",
     "@types/react": "~19.2.2",
     "@typescript-eslint/parser": "^8.79.0",
@@ -32,7 +37,12 @@
     "esbuild": "^0.25.0",
     "eslint": "^9",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "jest": "^29.7.0",
+    "jest-expo": "~57.0.6",
     "typescript": "~5.9.2",
     "vitest": "^3.2.4"
+  },
+  "overrides": {
+    "react-test-renderer": "19.2.3"
   }
 }

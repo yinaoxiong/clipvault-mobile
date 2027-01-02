@@ -106,6 +106,7 @@ export function HistoryScreen({
             borderColor: pressed ? theme.accentBorder : theme.edge,
           },
         ]}
+        testID="history-item"
         onPress={() => onOpenDetail(item)}
       >
         <View style={[styles.kindBadge, { backgroundColor: kindStyle.bg }]}>

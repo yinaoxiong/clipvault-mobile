@@ -4,6 +4,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
-    exclude: ['tests/interop/**/*.test.ts', 'node_modules/**'],
+    exclude: ['tests/interop/**/*.test.ts', 'node_modules/**', 'tests/rn/**'],
   },
 })
